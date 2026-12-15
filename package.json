@@ -1,0 +1,33 @@
+{
+  "name": "tft-ai-coach",
+  "version": "1.0.0",
+  "description": "Tactician Desk — Ứng dụng Web AI huấn luyện chơi Đấu Trường Chân Lý (TFT) thời gian thực",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "dev:ui": "vite",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json && vite build",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.worker.json",
+    "cf-typegen": "wrangler types",
+    "db:migrate:local": "wrangler d1 migrations apply tactician-desk-db --local -y",
+    "db:migrate:remote": "wrangler d1 migrations apply tactician-desk-db --remote",
+    "deploy": "npm run build && wrangler deploy",
+    "deploy:dry-run": "npm run build && wrangler deploy --dry-run",
+    "preview": "npm run build && wrangler dev --port 8787"
+  },
+  "dependencies": {
+    "@google/genai": "^3.9.0",
+    "hono": "^5.0.3",
+    "lucide-react": "^1.92.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "wrangler": "^4.173.1"
+  }
+}

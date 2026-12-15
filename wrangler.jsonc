@@ -1,0 +1,44 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tactician-desk",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-15",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist/client",
+    "not_found_handling": "single-page-application"
+  },
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tactician-desk-db",
+      "database_id": "43b94140-e72e-4b38-adb9-8a529f48e8d0",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  },
+  "vars": {
+    "RIOT_DEFAULT_REGION": "vn2",
+    "ACTIVE_SET_LABEL": "Set 19: Prismatic Tour (Patch 19.1c)",
+    "FREE_DAILY_AI_QUOTA": "5",
+    "PRO_DAILY_AI_QUOTA": "100",
+    "AI_PROVIDER": "deepseek",
+    "AI_MODEL_FREE": "deepseek-flash",
+    "AI_MODEL_PRO": "deepseek-v4-pro",
+    "AI_MODEL_VISION": "deepseek-flash",
+    "ENABLE_PRACTICE_VISION": "true"
+  }
+}
