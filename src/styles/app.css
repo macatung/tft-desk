@@ -275,14 +275,15 @@ textarea:focus-visible {
 .nav-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 5px;
+  padding: 6px 10px;
   border: none;
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -3521,7 +3522,186 @@ dialog::backdrop {
   cursor: pointer;
 }
 
+/* ==========================================================================
+   My Board Tracker Page (/?view=my-board)
+   ========================================================================== */
+.myboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 54%) minmax(340px, 46%);
+  gap: 14px;
+  align-items: start;
+}
+
+.myboard-alerts-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.myboard-alert-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.myboard-traits-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.myboard-trait-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.myboard-trait-chip.active {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.myboard-trait-chip.gold {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.myboard-bench-box {
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.myboard-bench-row {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.bench-slot {
+  position: relative;
+  min-height: 58px;
+  border-radius: 6px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-panel);
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.bench-slot.occupied {
+  border-style: solid;
+  padding: 3px 2px;
+}
+
+.bench-unit-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.myboard-loose-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.plusone-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+
+.plusone-card,
+.slam-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.transition-diff-card {
+  padding: 10px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diff-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.diff-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.diff-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.diff-badge.keep {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success);
+}
+
+.diff-badge.replace {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.diff-badge.missing {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.diff-names {
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
 @media (max-width: 980px) {
+  .myboard-grid,
   .live-cockpit-grid,
   .live-bis-strip,
   .roll-controls-grid,
@@ -3558,5 +3738,14 @@ dialog::backdrop {
   }
   .meta-detail-card {
     position: static;
+  }
+}
+
+@media (max-width: 720px) {
+  .myboard-bench-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .myboard-loose-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

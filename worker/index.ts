@@ -19,6 +19,7 @@ import {
   queryExplorerData,
 } from './explorerEngine';
 import {
+  adviseMyCurrentBoard,
   analyzePracticeSnapshot,
   answerQuickVoiceLookup,
   mintGeminiLiveEphemeralToken,
@@ -46,6 +47,7 @@ import type {
   ClimbPlanRecord,
   LiveCoachMode,
   LiveStageId,
+  MyBoardAdviseRequest,
   PlayerAnalysisPayload,
   PlayerMatchRecord,
 } from './types';
@@ -832,6 +834,49 @@ app.post('/api/live/practice-snapshot', async (c) => {
     meta.items
   );
 
+  return c.json({ ...result, quota });
+});
+
+app.post('/api/my-board/advise', async (c) => {
+  const body = await c.req
+    .json<Partial<MyBoardAdviseRequest>>()
+    .catch(() => ({} as Partial<MyBoardAdviseRequest>));
+
+  const plan = parsePlanHeader(c.req.header('X-Demo-Plan'));
+  const usageKey = await deriveUsageKey(c.req.raw);
+  const statusBefore = await getQuotaStatus(c.env, usageKey, plan);
+  let quota = statusBefore;
+
+  if (statusBefore.aiConfigured || Boolean(body.sessionApiKey?.trim())) {
+    const gate = await consumeAiQuota(c.env, usageKey, plan);
+    if (!gate.allowed) {
+      return c.json(
+        {
+          error: 'Đã hết lượt AI miễn phí hôm nay. Nâng cấp Pro để phân tích bàn cờ không giới hạn.',
+          quota: gate.quota,
+        },
+        429
+      );
+    }
+    quota = gate.quota;
+  }
+
+  const meta = await getOwnedMetaFromD1(c.env.DB);
+  const req: MyBoardAdviseRequest = {
+    stage: body.stage || '3-2',
+    level: Number(body.level || 6),
+    gold: Number(body.gold ?? 30),
+    hp: Number(body.hp ?? 75),
+    board: Array.isArray(body.board) ? body.board : [],
+    bench: Array.isArray(body.bench) ? body.bench : [],
+    looseComponents: Array.isArray(body.looseComponents) ? body.looseComponents : [],
+    targetCompId: body.targetCompId,
+    note: body.note,
+    imageBase64: body.imageBase64,
+    sessionApiKey: body.sessionApiKey,
+  };
+
+  const result = await adviseMyCurrentBoard(c.env, plan, req, meta.comps, meta.items);
   return c.json({ ...result, quota });
 });
 

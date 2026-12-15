@@ -14,6 +14,8 @@ import type {
   LiveStageId,
   LiveTokenResponse,
   MetaApiResponse,
+  MyBoardAdviseRequest,
+  MyBoardAdviseResult,
   PatchDigestPayload,
   PlanMode,
   PlayerAnalysisPayload,
@@ -314,6 +316,16 @@ export function analyzePracticeScreenSnapshot(
       body: JSON.stringify(params),
     }
   );
+}
+
+export function adviseMyBoardApi(
+  plan: PlanMode,
+  payload: MyBoardAdviseRequest
+): Promise<MyBoardAdviseResult & { quota: QuotaStatus }> {
+  return apiFetch<MyBoardAdviseResult & { quota: QuotaStatus }>('/api/my-board/advise', plan, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export function lookupPlayerMatches(

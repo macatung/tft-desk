@@ -23,6 +23,9 @@ export type {
   LiveStageId,
   LiveTokenResponse,
   MetaTier,
+  MyBoardAdviseRequest,
+  MyBoardAdviseResult,
+  MyBoardBenchUnit,
   OwnedMetaComp,
   OwnedMetaItem,
   OwnedMetaUnit,
@@ -41,7 +44,7 @@ export type {
   TraitAsset,
 } from '../../worker/types';
 
-export type ActiveTab = 'live' | 'review' | 'meta' | 'builder' | 'explorer' | 'pricing';
+export type ActiveTab = 'live' | 'myboard' | 'review' | 'meta' | 'builder' | 'explorer' | 'pricing';
 export type PlanMode = 'free' | 'pro';
 export type ColorSchemePreference = 'system' | 'dark' | 'light';
 

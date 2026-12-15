@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Compass, History, LayoutGrid, Radio } from 'lucide-react';
+import { BarChart3, Compass, History, Layers, LayoutGrid, Radio } from 'lucide-react';
 import { ChampionInfoDialog } from './components/ChampionInfoDialog';
 import { DataExplorerView, type ExplorerSubTab } from './components/DataExplorerView';
 import { LiveCoachView } from './components/LiveCoachView';
 import { MatchCoachView } from './components/MatchCoachView';
 import { MetaExplorerView } from './components/MetaExplorerView';
+import { MyBoardView } from './components/MyBoardView';
 import { PricingView } from './components/PricingView';
 import { TeamBuilderView } from './components/TeamBuilderView';
 import {
@@ -171,18 +172,22 @@ export function App() {
     async (activePlan: PlanMode) => {
       setMetaLoading(true);
       try {
-        const [metaRes, quotaRes, catalogRes, digestRes] = await Promise.all([
+        const [metaRes, quotaRes, catalogRes, digestRes] = await Promise.allSettled([
           fetchOwnedMeta(activePlan),
           fetchQuotaStatus(activePlan),
-          fetchCatalog(activePlan).catch(() => null),
-          fetchPatchDigest(activePlan).catch(() => ({ digest: null })),
+          fetchCatalog(activePlan),
+          fetchPatchDigest(activePlan),
         ]);
-        setMeta(metaRes);
-        setQuota(quotaRes);
-        if (catalogRes) setCatalog(catalogRes);
-        setPatchDigest(digestRes.digest);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Không thể kết nối Worker API.');
+
+        if (metaRes.status === 'fulfilled') setMeta(metaRes.value);
+        if (quotaRes.status === 'fulfilled') setQuota(quotaRes.value);
+        if (catalogRes.status === 'fulfilled') setCatalog(catalogRes.value);
+        if (digestRes.status === 'fulfilled') setPatchDigest(digestRes.value.digest);
+
+        if (metaRes.status === 'rejected') {
+          const reason = metaRes.reason;
+          showToast(reason instanceof Error ? reason.message : 'Không thể kết nối Worker API.');
+        }
       } finally {
         setMetaLoading(false);
       }
@@ -194,9 +199,14 @@ export function App() {
     void refreshBackendData(plan);
   }, [plan, refreshBackendData]);
 
-  // Deep-link loader: if URL contains ?build=<slug>, load from Cloudflare D1 and open Team Builder!
+  // Deep-link loader: ?build=<slug> -> Team Builder, ?view=my-board -> My Board Tracker!
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get('view')?.trim().toLowerCase();
+    if (viewParam === 'my-board' || viewParam === 'myboard') {
+      setTab('myboard');
+    }
+
     const buildSlug = params.get('build')?.trim();
     if (!buildSlug) return;
 
@@ -471,10 +481,26 @@ export function App() {
             <button
               type="button"
               className={`nav-btn ${tab === 'live' ? 'active' : ''}`}
-              onClick={() => setTab('live')}
+              onClick={() => {
+                setTab('live');
+                if (window.location.search.includes('view=my-board')) {
+                  window.history.replaceState(null, '', '/');
+                }
+              }}
             >
               <Radio size={14} aria-hidden="true" />
               <span>Live Coach</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'myboard' ? 'active' : ''}`}
+              onClick={() => {
+                setTab('myboard');
+                window.history.replaceState(null, '', '/?view=my-board');
+              }}
+            >
+              <Layers size={14} aria-hidden="true" />
+              <span>Bàn Của Tôi</span>
             </button>
             <button
               type="button"
@@ -549,6 +575,21 @@ export function App() {
             onOpenCompInBuilder={handleOpenCompInBuilder}
             onSelectChampion={(name) => setInspectChampionName(name)}
             onQuotaUpdate={setQuota}
+            onNotify={showToast}
+            onGoPricing={() => setTab('pricing')}
+          />
+        )}
+
+        {tab === 'myboard' && (
+          <MyBoardView
+            plan={plan}
+            catalog={catalog}
+            comps={meta?.comps ?? []}
+            items={meta?.items ?? []}
+            quota={quota}
+            onQuotaUpdate={setQuota}
+            onPinToLiveCoach={handlePinCompToLive}
+            onSelectChampion={(name) => setInspectChampionName(name)}
             onNotify={showToast}
             onGoPricing={() => setTab('pricing')}
           />

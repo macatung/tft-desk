@@ -7,6 +7,8 @@ import type {
   LiveQuickAskResult,
   LiveStageId,
   LiveTokenResponse,
+  MyBoardAdviseRequest,
+  MyBoardAdviseResult,
   OwnedMetaComp,
   OwnedMetaItem,
   PracticeSnapshotFocus,
@@ -623,5 +625,213 @@ ${metaContext}`;
     framesAnalyzed: cleanedImages.length,
     modelUsed: 'Practice Checklist (Chưa cài DeepSeek Key)',
     providerUsed: 'Nội bộ',
+  };
+}
+
+export async function adviseMyCurrentBoard(
+  env: Env,
+  plan: 'free' | 'pro',
+  req: MyBoardAdviseRequest,
+  comps: OwnedMetaComp[],
+  items: OwnedMetaItem[]
+): Promise<MyBoardAdviseResult> {
+  const boardDesc =
+    req.board.length > 0
+      ? req.board
+          .map(
+            (u) =>
+              `${u.unitName} ${u.stars}★ (${u.cost}G, H${u.row + 1}·Ô${u.col + 1}${
+                u.items.length ? `, Đồ: ${u.items.join(' + ')}` : ''
+              })`
+          )
+          .join('; ')
+      : 'Chưa xếp tướng lên sân';
+
+  const benchDesc =
+    req.bench.length > 0
+      ? req.bench.map((b) => `${b.unitName} ${b.stars}★ (${b.cost}G)`).join(', ')
+      : 'Trống';
+
+  const looseDesc =
+    req.looseComponents.length > 0 ? req.looseComponents.join(', ') : 'Không có mảnh rời';
+
+  const metaContext = buildCompactMetaContext(
+    env.ACTIVE_SET_LABEL || 'Set 19',
+    comps,
+    items,
+    req.targetCompId
+  );
+
+  // If user attached a screenshot of their live board, route through Vision first!
+  if (req.imageBase64 && req.imageBase64.length > 120) {
+    const snap = await analyzePracticeSnapshot(
+      env,
+      plan,
+      {
+        images: [req.imageBase64],
+        mimeType: 'image/jpeg',
+        focus: 'my_board',
+        stage: req.stage,
+        note: `Sân hiện tại: ${boardDesc}. Hàng chờ: ${benchDesc}. Mảnh rời: ${looseDesc}. Lv${req.level}, ${req.gold}G, ${req.hp}HP.${
+          req.note ? ` ${req.note}` : ''
+        }`,
+        activeCompId: req.targetCompId,
+        selectedComponents: req.looseComponents,
+        sessionApiKey: req.sessionApiKey,
+      },
+      comps,
+      items
+    );
+    return {
+      adviceMarkdown: snap.analysisMarkdown,
+      recommendedCompId: snap.recommendedCompId,
+      modelUsed: snap.modelUsed,
+      providerUsed: snap.providerUsed,
+    };
+  }
+
+  const systemPrompt = `Bạn là Huấn luyện viên ĐTCL (TFT) trình độ Thách Đấu đang xem trực tiếp BÀN CỜ HIỆN TẠI của người chơi.
+Hãy đưa ra ĐÚNG 3 HÀNH ĐỘNG NGAY LẬP TỨC (ngắn gọn, súc tích tối đa 145 từ bằng tiếng Việt):
+- **1. Mua / Bán / Thêm tướng (+1):** Nên cho con nào từ hàng chờ vào sân, bán thay con nào yếu nhất hoặc tìm thêm tướng nào ở cấp tiếp theo.
+- **2. Ghép đồ & Lắp lên ai:** Từ các mảnh đồ rời hiện có, ghép món nào ngay và lắp lên ĐÚNG tướng nào đang có trên bàn (hoặc chờ ghép món gì).
+- **3. Nhịp Kinh tế & Đích đến Top 4:** Với Lv${req.level}, ${req.gold}G, ${req.hp}HP tại vòng ${req.stage} thì nên roll, lên cấp hay giữ lợi tức — và chốt hướng bài nào từ Meta D1.
+TUYỆT ĐỐI KHÔNG bịa tỉ lệ thắng Lõi Công Nghệ.
+
+${metaContext}`;
+
+  const userPrompt = `TRẠNG THÁI BÀN CỜ HIỆN TẠI CỦA TÔI:
+- Vòng: ${req.stage} | Cấp: Lv${req.level} | Vàng: ${req.gold}G | Máu: ${req.hp} HP
+- Trên sân (${req.board.length} tướng): ${boardDesc}
+- Hàng chờ (${req.bench.length} tướng): ${benchDesc}
+- Mảnh đồ rời: ${looseDesc}${req.note ? `\n- Câu hỏi thêm: ${req.note}` : ''}`;
+
+  // Support optional session BYOK DeepSeek key cleanly too
+  const sessionKey = (req.sessionApiKey || '').trim();
+  const hasServerAi = resolveActiveAiConfig(env, plan, { fastOrVision: true }).provider !== 'none';
+
+  if (hasServerAi) {
+    try {
+      const llm = await callServerLlm(env, plan, systemPrompt, userPrompt, { fast: true });
+      if (llm.text) {
+        const matched = comps.find((c) => llm.text.toLowerCase().includes(c.nameVi.toLowerCase()));
+        return {
+          adviceMarkdown: llm.text,
+          recommendedCompId: matched?.id ?? req.targetCompId ?? null,
+          modelUsed: llm.modelUsed,
+          providerUsed: llm.providerUsed,
+        };
+      }
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: 'my_board_advise_fallback',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  } else if (sessionKey.startsWith('sk-')) {
+    try {
+      const res = await fetch('https://api.deepseek.com/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionKey}`,
+        },
+        body: JSON.stringify({
+          model: env.AI_MODEL_FREE || 'deepseek-flash',
+          temperature: 0.3,
+          max_tokens: 450,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const text = json.choices?.[0]?.message?.content?.trim();
+        if (text) {
+          const matched = comps.find((c) => text.toLowerCase().includes(c.nameVi.toLowerCase()));
+          return {
+            adviceMarkdown: text,
+            recommendedCompId: matched?.id ?? req.targetCompId ?? null,
+            modelUsed: env.AI_MODEL_FREE || 'deepseek-flash',
+            providerUsed: 'DeepSeek (Session Key)',
+          };
+        }
+      }
+    } catch {
+      // Fall through to instant D1 solver below
+    }
+  }
+
+  // Deterministic D1 fallback tailored to the player's exact current board, bench, loose items & HP/Gold
+  const boardNames = new Set(req.board.map((u) => u.unitName.toLowerCase()));
+  const bestComp =
+    (req.targetCompId ? comps.find((c) => c.id === req.targetCompId) : undefined) ??
+    [...comps].sort((a, b) => {
+      const hitA = a.units.filter((u) => boardNames.has(u.name.toLowerCase())).length;
+      const hitB = b.units.filter((u) => boardNames.has(u.name.toLowerCase())).length;
+      return hitB - hitA || a.avgPlace - b.avgPlace;
+    })[0] ??
+    comps[0];
+
+  const counts = new Map<string, number>();
+  for (const c of req.looseComponents) counts.set(c, (counts.get(c) ?? 0) + 1);
+  const slam = items
+    .filter((it) => {
+      if (!it.isCraftable || it.recipe.length !== 2 || it.isEmblem) return false;
+      const [a, b] = it.recipe;
+      return a === b ? (counts.get(a) ?? 0) >= 2 : (counts.get(a) ?? 0) >= 1 && (counts.get(b) ?? 0) >= 1;
+    })
+    .sort((a, b) => a.avgPlace - b.avgPlace)[0];
+
+  const isTankSlam = slam
+    ? /giáp|thú tượng|áo choàng|vuốt rồng|trái tim|lời thề|nỏ sét|vương miện/i.test(slam.nameVi)
+    : false;
+  const openTank =
+    [...req.board]
+      .filter((u) => u.row <= 1 && u.items.length < 3)
+      .sort((a, b) => b.stars - a.stars || b.cost - a.cost)[0] ??
+    req.board.find((u) => u.items.length < 3);
+  const openCarry =
+    [...req.board]
+      .filter((u) => u.row >= 2 && u.items.length < 3)
+      .sort((a, b) => b.cost - a.cost || b.stars - a.stars)[0] ??
+    req.board.find((u) => u.items.length < 3);
+  const slamHolder = isTankSlam ? (openTank ?? openCarry) : (openCarry ?? openTank);
+
+  const missingCore = bestComp
+    ? bestComp.units
+        .filter((u) => !boardNames.has(u.name.toLowerCase()))
+        .slice(0, 3)
+        .map((u) => u.name)
+    : [];
+
+  const capNote =
+    req.board.length > req.level
+      ? ` *(Lưu ý: đang xếp ${req.board.length}/${req.level} ô — cất ${req.board.length - req.level} tướng xuống hàng chờ hoặc lên cấp)*`
+      : '';
+
+  const econAction =
+    req.hp <= 25 && req.gold >= 20
+      ? `**Xả tiền ngay lập tức** về 0G–10G (máu chỉ còn ${req.hp} HP, không được chết ôm ${req.gold}G).`
+      : req.gold >= 50
+        ? `Đang dư **${req.gold}G** — giữ trên 50G mua kinh nghiệm đẩy cấp hoặc Slow Roll đúng mốc ${bestComp?.playstyle || 'Fast 8'}.`
+        : `Giữ lợi tức chạm mốc 30G–50G ở vòng **${req.stage}** trước khi xả mạnh tại 4-2.`;
+
+  const md = `- **1. Nâng cấp & Thay tướng:** Bàn hiện tại (${req.board.length}/${req.level} tướng)${capNote} gần nhất với **[${bestComp?.tier || 'S'}] ${bestComp?.nameVi || 'Khung Meta'}** (${bestComp?.playstyle || 'Fast 8'}). Ưu tiên tìm thêm **${missingCore.join(', ') || 'tướng 4–5 tiền 2★'}**${req.bench.length > 0 ? ` và kiểm tra ghép 2★ từ hàng chờ (${req.bench.slice(0, 3).map((b) => b.unitName).join(', ')})` : ''}.
+- **2. Ghép đồ & Lắp lên sân:** ${
+    slam
+      ? `Ghép ngay **${slam.nameVi}** (\`${slam.recipe.join(' + ')}\`, Avg ${slam.avgPlace}) lắp cho **${slamHolder?.unitName || (isTankSlam ? 'Tank tuyến đầu' : 'Carry chính')}** để giữ máu.`
+      : `Chưa đủ cặp ghép từ mảnh rời — ưu tiên nhặt mảnh ở vòng đi chợ để hoàn thiện đồ chuẩn cho **${openCarry?.unitName || bestComp?.bisBuilds[0]?.unitName || 'Carry chính'}**.`
+  }
+- **3. Nhịp Kinh tế vòng ${req.stage}:** ${econAction}`;
+
+  return {
+    adviceMarkdown: md,
+    recommendedCompId: bestComp?.id ?? null,
+    modelUsed: 'D1 My-Board Advisor',
+    providerUsed: 'Nội bộ (0ms)',
   };
 }

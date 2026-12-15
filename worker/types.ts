@@ -363,3 +363,32 @@ export interface PracticeSnapshotResult {
   modelUsed: string;
   providerUsed: string;
 }
+
+export interface MyBoardBenchUnit {
+  id: string;
+  unitName: string;
+  apiName: string;
+  cost: number;
+  stars: number;
+}
+
+export interface MyBoardAdviseRequest {
+  stage: LiveStageId;
+  level: number;
+  gold: number;
+  hp: number;
+  board: BuilderUnitPlacement[];
+  bench: MyBoardBenchUnit[];
+  looseComponents: string[];
+  targetCompId?: string;
+  note?: string;
+  imageBase64?: string;
+  sessionApiKey?: string;
+}
+
+export interface MyBoardAdviseResult {
+  adviceMarkdown: string;
+  recommendedCompId: string | null;
+  modelUsed: string;
+  providerUsed: string;
+}
