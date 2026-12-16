@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
   ArrowRightLeft,
   Camera,
   Check,
   Hammer,
   ImagePlus,
+  KeyRound,
   Layers,
   Loader2,
   Monitor,
@@ -18,11 +18,12 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
+  UserPlus,
 } from 'lucide-react';
 import { adviseMyBoardApi, normalizeClientKey, resolveChampionAsset } from '../services/apiClient';
 import { buildCompanionFromBuilder, openMiniCompanion } from '../services/companionPip';
 import { captureVideoFrameJpeg } from '../services/geminiLiveClient';
-import { BASE_COMPONENTS, LIVE_STAGES } from '../services/liveMatchMath';
+import { BASE_COMPONENTS } from '../services/liveMatchMath';
 import { analyzeMyCurrentBoard } from '../services/myBoardSolver';
 import type {
   BuilderUnitPlacement,
@@ -38,6 +39,7 @@ import type {
 import { AdBannerSlot } from './AdBannerSlot';
 import { ChampionAvatar, costBorderClass } from './ChampionAvatar';
 import { ItemIcon } from './ItemIcon';
+import { RealtimeMatchBar, type HeroActionSpec } from './RealtimeMatchBar';
 import { SafeMarkdown } from './SafeMarkdown';
 
 interface MyBoardViewProps {
@@ -52,6 +54,22 @@ interface MyBoardViewProps {
   onNotify: (msg: string) => void;
   onGoPricing: () => void;
 }
+
+type LeftTrayTab = 'loose' | 'roster';
+type RightCoachTab = 'actions' | 'paths' | 'ai';
+
+const STORAGE_KEY = 'tactician-desk-myboard-v1';
+
+const SHORT_COMPONENT_LABELS: Record<string, string> = {
+  'Kiếm B.F.': 'Kiếm B.F.',
+  'Cung Gỗ': 'Cung Gỗ',
+  'Gậy Quá Khổ': 'Gậy',
+  'Nước Mắt Nữ Thần': 'Nước Mắt',
+  'Giáp Lưới': 'Giáp Lưới',
+  'Áo Choàng Bạc': 'Áo Choàng',
+  'Đai Khổng Lồ': 'Đai Máu',
+  'Găng Đấu Tập': 'Găng',
+};
 
 const STARTER_BOARD: BuilderUnitPlacement[] = [
   { unitName: 'Galio', apiName: 'DA_Galio19', cost: 4, row: 0, col: 2, stars: 2, items: ['Giáp Máu Warmog'] },
@@ -68,6 +86,36 @@ const STARTER_BENCH: MyBoardBenchUnit[] = [
 ];
 
 const STARTER_LOOSE = ['Cung Gỗ', 'Găng Đấu Tập', 'Giáp Lưới', 'Áo Choàng Bạc'];
+
+interface PersistedBoardState {
+  stage: LiveStageId;
+  level: number;
+  gold: number;
+  hp: number;
+  board: BuilderUnitPlacement[];
+  bench: MyBoardBenchUnit[];
+  looseComponents: string[];
+}
+
+function loadPersistedBoard(): PersistedBoardState | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedBoardState>;
+    if (!Array.isArray(parsed.board) || !Array.isArray(parsed.bench)) return null;
+    return {
+      stage: (parsed.stage as LiveStageId) || '3-2',
+      level: typeof parsed.level === 'number' ? parsed.level : 6,
+      gold: typeof parsed.gold === 'number' ? parsed.gold : 30,
+      hp: typeof parsed.hp === 'number' ? parsed.hp : 76,
+      board: parsed.board,
+      bench: parsed.bench,
+      looseComponents: Array.isArray(parsed.looseComponents) ? parsed.looseComponents : [],
+    };
+  } catch {
+    return null;
+  }
+}
 
 function isFrontlineTraits(traits: string[]): boolean {
   return traits.some((t) => /vệ sĩ|dũng sĩ|đấu sĩ|đồ tể/i.test(t));
@@ -100,19 +148,23 @@ export function MyBoardView({
   onNotify,
   onGoPricing,
 }: MyBoardViewProps) {
-  const [stage, setStage] = useState<LiveStageId>('3-2');
-  const [level, setLevel] = useState<number>(6);
-  const [gold, setGold] = useState<number>(30);
-  const [hp, setHp] = useState<number>(76);
+  const initial = useMemo(() => loadPersistedBoard(), []);
 
-  const [board, setBoard] = useState<BuilderUnitPlacement[]>(STARTER_BOARD);
-  const [bench, setBench] = useState<MyBoardBenchUnit[]>(STARTER_BENCH);
-  const [looseComponents, setLooseComponents] = useState<string[]>(STARTER_LOOSE);
+  const [stage, setStage] = useState<LiveStageId>(initial?.stage ?? '3-2');
+  const [level, setLevel] = useState<number>(initial?.level ?? 6);
+  const [gold, setGold] = useState<number>(initial?.gold ?? 30);
+  const [hp, setHp] = useState<number>(initial?.hp ?? 76);
 
-  const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>({
-    row: 3,
-    col: 6,
-  });
+  const [board, setBoard] = useState<BuilderUnitPlacement[]>(initial?.board ?? STARTER_BOARD);
+  const [bench, setBench] = useState<MyBoardBenchUnit[]>(initial?.bench ?? STARTER_BENCH);
+  const [looseComponents, setLooseComponents] = useState<string[]>(
+    initial?.looseComponents ?? STARTER_LOOSE
+  );
+
+  const [leftTrayTab, setLeftTrayTab] = useState<LeftTrayTab>('loose');
+  const [rightTab, setRightTab] = useState<RightCoachTab>('actions');
+
+  const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
   const [addTarget, setAddTarget] = useState<'board' | 'bench'>('board');
   const [champSearch, setChampSearch] = useState('');
   const [costFilter, setCostFilter] = useState<number>(0);
@@ -133,6 +185,24 @@ export function MyBoardView({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Auto-save current match board so F5 never wipes progress
+  useEffect(() => {
+    try {
+      const payload: PersistedBoardState = {
+        stage,
+        level,
+        gold,
+        hp,
+        board,
+        bench,
+        looseComponents,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [stage, level, gold, hp, board, bench, looseComponents]);
 
   useEffect(() => {
     return () => {
@@ -194,7 +264,7 @@ export function MyBoardView({
     return items
       .filter((it) => it.isCraftable && !it.isEmblem)
       .filter((it) => !q || it.nameVi.toLowerCase().includes(q) || it.nameEn.toLowerCase().includes(q))
-      .slice(0, 20);
+      .slice(0, 16);
   }, [items, itemSearch]);
 
   const addUnitToBoard = useCallback(
@@ -223,6 +293,89 @@ export function MyBoardView({
     },
     [board, cellMap, onNotify]
   );
+
+  // 1-Click Slam: consume the 2 loose components and equip the completed item onto target unit
+  const handleApplySlamOntoBoard = useCallback(
+    (item: OwnedMetaItem, target: BuilderUnitPlacement) => {
+      const nextLoose = [...looseComponents];
+      for (const comp of item.recipe) {
+        const idx = nextLoose.indexOf(comp);
+        if (idx !== -1) nextLoose.splice(idx, 1);
+      }
+      setLooseComponents(nextLoose);
+      setBoard((prev) =>
+        prev.map((u) => {
+          if (u.row === target.row && u.col === target.col && u.items.length < 3) {
+            return { ...u, items: [...u.items, item.nameVi] };
+          }
+          return u;
+        })
+      );
+      setSelectedCell({ row: target.row, col: target.col });
+      onNotify(`Đã ghép ${item.nameVi} và lắp ngay cho ${target.unitName}!`);
+    },
+    [looseComponents, onNotify]
+  );
+
+  // Single Hero Action Callout — 1 glance tells you the #1 strongest upgrade for YOUR exact board!
+  const heroAction = useMemo<HeroActionSpec>(() => {
+    if (hp <= 25 && gold >= 20) {
+      return {
+        urgency: 'critical',
+        badge: `MÁU THẤP ${hp} HP`,
+        headline: `Xả tiền ngay (${gold}G → 0G) nâng cấp 2★ giữ Top 4`,
+        subtext: report.boardAlerts[0] || `Sức mạnh bàn hiện tại: ${report.boardStrengthScore}/100`,
+      };
+    }
+
+    const topSlam = report.slamRecommendations[0];
+    if (topSlam && topSlam.targetUnit) {
+      return {
+        urgency: 'calm',
+        badge: topSlam.isBisMatch ? 'GHÉP CHUẨN BiS' : 'SLAM GIỮ MÁU',
+        headline: `Ghép ngay ${topSlam.item.nameVi} (${topSlam.item.recipe.join(' + ')}) cho ${topSlam.targetUnit.unitName}`,
+        subtext: topSlam.reason,
+        ctaLabel: `Lắp cho ${topSlam.targetUnit.unitName}`,
+        onCtaClick: () => handleApplySlamOntoBoard(topSlam.item, topSlam.targetUnit!),
+      };
+    }
+
+    const bestPlus = report.bestPlusOneUnits[0];
+    if (board.length < level && bestPlus) {
+      return {
+        urgency: 'warning',
+        badge: `THIẾU ${level - board.length} Ô`,
+        headline: `Thêm ngay ${bestPlus.champion.name} (${bestPlus.champion.cost}G · ${bestPlus.roleTag})`,
+        subtext: bestPlus.reason,
+        ctaLabel: `+ Thêm ${bestPlus.champion.name}`,
+        onCtaClick: () => {
+          addUnitToBoard(bestPlus.champion, null);
+          onNotify(`Đã thêm ${bestPlus.champion.name} lên sân đấu!`);
+        },
+      };
+    }
+
+    if (report.boardAlerts.length > 0) {
+      return {
+        urgency: 'warning',
+        badge: 'LƯU Ý BÀN',
+        headline: report.boardAlerts[0],
+        subtext: report.transitionPaths[0]
+          ? `Hướng mạnh nhất: [${report.transitionPaths[0].comp.tier}] ${report.transitionPaths[0].comp.nameVi} (Khớp ${report.transitionPaths[0].matchScore}%)`
+          : undefined,
+      };
+    }
+
+    const topPath = report.transitionPaths[0];
+    return {
+      urgency: 'calm',
+      badge: `SỨC MẠNH ${report.boardStrengthScore}/100`,
+      headline: topPath
+        ? `Khung gần nhất: [${topPath.comp.tier}] ${topPath.comp.nameVi} (${topPath.comp.playstyle})`
+        : 'Xếp tướng lên sân hoặc thêm mảnh đồ rời để nhận đề xuất 0ms',
+      subtext: bestPlus ? `Tướng +1 mạnh nhất tiếp theo: ${bestPlus.champion.name}` : undefined,
+    };
+  }, [hp, gold, report, board.length, level, handleApplySlamOntoBoard, addUnitToBoard, onNotify]);
 
   const handleRosterClick = (champ: ChampionAsset) => {
     if (addTarget === 'bench') {
@@ -255,7 +408,6 @@ export function MyBoardView({
       }
       return;
     }
-    // Move currently selected board unit to clicked empty cell
     if (selectedUnit && selectedCell) {
       setBoard((prev) =>
         prev.map((u) =>
@@ -360,27 +512,6 @@ export function MyBoardView({
     }
   };
 
-  // 1-Click Slam: consume the 2 loose components and equip the completed item straight onto the target unit!
-  const handleApplySlamOntoBoard = (item: OwnedMetaItem, target: BuilderUnitPlacement) => {
-    // Remove 1 copy of each recipe component from looseComponents
-    const nextLoose = [...looseComponents];
-    for (const comp of item.recipe) {
-      const idx = nextLoose.indexOf(comp);
-      if (idx !== -1) nextLoose.splice(idx, 1);
-    }
-    setLooseComponents(nextLoose);
-    setBoard((prev) =>
-      prev.map((u) => {
-        if (u.row === target.row && u.col === target.col && u.items.length < 3) {
-          return { ...u, items: [...u.items, item.nameVi] };
-        }
-        return u;
-      })
-    );
-    setSelectedCell({ row: target.row, col: target.col });
-    onNotify(`Đã ghép ${item.nameVi} và lắp ngay lên ${target.unitName}!`);
-  };
-
   const handleClearMyBoard = () => {
     setBoard([]);
     setBench([]);
@@ -388,7 +519,8 @@ export function MyBoardView({
     setSelectedCell(null);
     setAiResult(null);
     setCapturedBoardImg(null);
-    onNotify('Đã xóa sạch bàn cờ — bấm chọn tướng bên dưới để nhập bàn hiện tại của bạn.');
+    setLeftTrayTab('roster');
+    onNotify('Đã xóa sạch bàn cờ — bấm chọn tướng bên dưới để nhập bàn của bạn.');
   };
 
   const handleLoadSampleBoard = () => {
@@ -399,7 +531,7 @@ export function MyBoardView({
     setBoard(STARTER_BOARD);
     setBench(STARTER_BENCH);
     setLooseComponents(STARTER_LOOSE);
-    setSelectedCell({ row: 3, col: 6 });
+    setSelectedCell(null);
     setAiResult(null);
   };
 
@@ -471,13 +603,14 @@ export function MyBoardView({
       const b64 = dataUrl.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
       if (b64) {
         setCapturedBoardImg(b64);
-        onNotify(`Đã đính kèm ảnh "${file.name}" — bấm "AI DeepSeek Phân Tích Bàn Này" để soi trực tiếp!`);
+        onNotify(`Đã đính ảnh "${file.name}" — bấm "Phân tích ngay" để AI soi!`);
       }
     };
     reader.readAsDataURL(file);
   };
 
   const handleAskDeepSeekAdvise = async (useLiveScreenFrame = false) => {
+    setRightTab('ai');
     setAiLoading(true);
     try {
       let imgB64 = capturedBoardImg ?? undefined;
@@ -523,380 +656,334 @@ export function MyBoardView({
     : null;
 
   return (
-    <div className="page-container">
-      {/* Top Telemetry & Action Bar */}
-      <section className="panel-card live-mode-bar" aria-label="Thanh theo dõi trạng thái bàn cờ hiện tại">
-        <div className="live-mode-left">
-          <div className="toolbar-group">
-            <Activity size={16} style={{ color: 'var(--accent)' }} aria-hidden="true" />
-            <strong>Bàn Cờ Của Tôi (My Board Tracker)</strong>
-            <span className="score-pill mono">Sức mạnh bàn: {report.boardStrengthScore}/100</span>
-            <span className="panel-meta mono">
-              Giá trị sân: {report.boardGoldValue}G · {board.length}/{level} tướng
+    <div className="page-container cockpit-page">
+      {/* Shared Compact Realtime Command Bar + Hero Action */}
+      <RealtimeMatchBar
+        stage={stage}
+        level={level}
+        gold={gold}
+        hp={hp}
+        onStageChange={setStage}
+        onLevelChange={setLevel}
+        onGoldChange={setGold}
+        onHpChange={setHp}
+        heroAction={heroAction}
+        extraBadges={
+          <span className="score-pill mono" title="Điểm sức mạnh bàn hiện tại và tổng vàng trên sân">
+            {report.boardStrengthScore}/100 · {report.boardGoldValue}G
+          </span>
+        }
+        rightControls={
+          <>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => void handleAskDeepSeekAdvise(screenActive)}
+              disabled={aiLoading}
+            >
+              {aiLoading ? (
+                <Loader2 size={13} className="spin" aria-hidden="true" />
+              ) : (
+                <Sparkles size={13} aria-hidden="true" />
+              )}
+              <span>{aiLoading ? 'Đang soi...' : 'Hỏi AI'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void handlePinMyBoardToPip()}
+              disabled={board.length === 0}
+            >
+              <PictureInPicture2 size={13} aria-hidden="true" />
+              <span>PiP</span>
+            </button>
+
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleLoadSampleBoard}>
+              Mẫu Lv6
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleClearMyBoard}
+              title="Xóa sạch bàn cờ"
+              aria-label="Xóa bàn"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+            </button>
+          </>
+        }
+      />
+
+      {/* Clean 2-Column 1-Viewport Workspace */}
+      <div className="myboard-grid">
+        {/* LEFT (55%): Interactive 4x7 My Board + Bench + Compact 2-Tab Input Tray */}
+        <section className="panel-card cockpit-panel" aria-label="Sân đấu 4x7 hiện tại của bạn">
+          <div className="panel-head builder-roster-head">
+            <span className="panel-title">
+              <Layers size={14} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              <span>
+                Sân đấu ({board.length}/{level} · Đầu {report.frontlineCount} / Sau {report.backlineCount})
+              </span>
+            </span>
+            <span className="panel-meta">
+              {selectedUnit
+                ? `Đang chọn ${selectedUnit.unitName} · Bấm ô trống để đổi chỗ`
+                : 'Bấm tướng để chỉnh ★/đồ · tự lưu tự động'}
             </span>
           </div>
-        </div>
 
-        <div className="toolbar-group">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => void handleAskDeepSeekAdvise(screenActive)}
-            disabled={aiLoading}
-          >
-            {aiLoading ? (
-              <Loader2 size={14} className="spin" aria-hidden="true" />
-            ) : (
-              <Sparkles size={14} aria-hidden="true" />
-            )}
-            <span>{aiLoading ? 'DeepSeek đang soi bàn...' : 'AI DeepSeek Phân Tích Bàn Này'}</span>
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void handlePinMyBoardToPip()}
-            disabled={board.length === 0}
-          >
-            <PictureInPicture2 size={13} aria-hidden="true" />
-            <span>Ghim PiP (0 Ads)</span>
-          </button>
-
-          <button type="button" className="btn btn-ghost btn-sm" onClick={handleLoadSampleBoard}>
-            Bàn mẫu Lv6
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={handleClearMyBoard}>
-            <RotateCcw size={13} aria-hidden="true" />
-            <span>Xóa bàn</span>
-          </button>
-        </div>
-      </section>
-
-      <AdBannerSlot plan={plan} slotName="MYBOARD-TOP" onUpgradeClick={onGoPricing} />
-
-      {/* Stage / Level / Gold / HP Strip + Live Board Alerts */}
-      <section className="panel-card live-stage-card" aria-label="Thông số hiện tại của ván đấu">
-        <div className="live-stage-top">
-          <div className="stage-pills-row" role="group" aria-label="Vòng đấu hiện tại">
-            {LIVE_STAGES.map((st) => (
-              <button
-                key={st}
-                type="button"
-                className={`stage-chip-btn mono ${stage === st ? 'active' : ''}`}
-                onClick={() => setStage(st)}
-              >
-                {st}
-              </button>
-            ))}
-          </div>
-
-          <div className="live-telemetry-controls">
-            <label className="telemetry-field">
-              <span>Cấp</span>
-              <select
-                aria-label="Cấp hiện tại của tôi"
-                className="select-compact mono"
-                value={level}
-                onChange={(e) => setLevel(Number(e.target.value))}
-              >
-                {[4, 5, 6, 7, 8, 9, 10].map((lv) => (
-                  <option key={lv} value={lv}>
-                    Lv{lv}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="telemetry-field">
-              <span>Vàng</span>
-              <select
-                aria-label="Vàng hiện tại của tôi"
-                className="select-compact mono"
-                value={gold}
-                onChange={(e) => setGold(Number(e.target.value))}
-              >
-                {[0, 10, 20, 30, 40, 50, 60, 70].map((g) => (
-                  <option key={g} value={g}>
-                    {g}G
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="telemetry-field">
-              <span>Máu</span>
-              <select
-                aria-label="Máu hiện tại của tôi"
-                className="select-compact mono"
-                value={hp}
-                onChange={(e) => setHp(Number(e.target.value))}
-              >
-                {[100, 88, 76, 60, 45, 30, 20, 10].map((h) => (
-                  <option key={h} value={h}>
-                    {h} HP
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        </div>
-
-        {report.boardAlerts.length > 0 && (
-          <div className="myboard-alerts-row">
-            {report.boardAlerts.map((alert, i) => (
-              <div key={i} className="myboard-alert-pill">
-                <AlertTriangle size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} aria-hidden="true" />
-                <span>{alert}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Main 2-Column Workspace: Left = MY LIVE BOARD + BENCH + LOOSE ITEMS | Right = LIVE RECOMMENDATIONS */}
-      <div className="myboard-grid">
-        {/* LEFT (54%): Interactive 4x7 My Board + Bench + Loose Items + Roster */}
-        <div className="live-col-left">
-          <section className="panel-card" aria-label="Sân đấu 4x7 hiện tại của bạn">
-            <div className="panel-head builder-roster-head">
-              <span className="panel-title">
-                <Layers size={14} style={{ color: 'var(--accent)' }} aria-hidden="true" />
-                <span>Sân đấu hiện tại ({board.length}/{level} tướng · Tuyến đầu {report.frontlineCount} / Sau {report.backlineCount})</span>
-              </span>
-              <span className="panel-meta">
-                {selectedUnit
-                  ? `Đang chọn ${selectedUnit.unitName} · Bấm ô trống để di chuyển`
-                  : 'Bấm tướng trên sân để sửa sao/đồ hoặc di chuyển'}
-              </span>
+          <div className="cockpit-panel-body">
+            {/* Active Traits Compact Strip */}
+            <div className="myboard-traits-strip">
+              {report.activeTraits.length === 0 ? (
+                <span className="panel-meta">Chưa có tộc/hệ kích hoạt — chuyển tab &quot;Thêm tướng&quot; bên dưới.</span>
+              ) : (
+                report.activeTraits.map((tr) => (
+                  <span
+                    key={tr.name}
+                    className={`myboard-trait-chip ${tr.count >= 4 ? 'gold' : tr.count >= 2 ? 'active' : ''}`}
+                  >
+                    {tr.iconUrl && (
+                      <img src={tr.iconUrl} alt={tr.name} className="trait-mini-icon" loading="lazy" />
+                    )}
+                    <span>{tr.name}</span>
+                    <strong className="mono">{tr.count}</strong>
+                  </span>
+                ))
+              )}
             </div>
 
-            <div className="live-card-body">
-              {/* Compact Active Traits Row */}
-              <div className="myboard-traits-strip">
-                {report.activeTraits.length === 0 ? (
-                  <span className="panel-meta">Chưa có tộc/hệ kích hoạt — hãy xếp tướng lên bàn.</span>
-                ) : (
-                  report.activeTraits.map((tr) => (
-                    <span
-                      key={tr.name}
-                      className={`myboard-trait-chip ${tr.count >= 4 ? 'gold' : tr.count >= 2 ? 'active' : ''}`}
-                    >
-                      {tr.iconUrl && (
-                        <img src={tr.iconUrl} alt={tr.name} className="trait-mini-icon" loading="lazy" />
-                      )}
-                      <span>{tr.name}</span>
-                      <strong className="mono">{tr.count}</strong>
-                    </span>
-                  ))
-                )}
-              </div>
+            {/* Interactive 4x7 Hex Board */}
+            <div className="hex-board compact-hex builder-hex-board" role="grid" aria-label="Bàn cờ hiện tại của tôi 4x7">
+              {[0, 1, 2, 3].map((row) => (
+                <div key={row} className={`hex-row ${row % 2 === 1 ? 'offset' : ''}`} role="row">
+                  {[0, 1, 2, 3, 4, 5, 6].map((col) => {
+                    const unit = cellMap.get(`${row}-${col}`);
+                    const isSel = selectedCell?.row === row && selectedCell?.col === col;
+                    return (
+                      <button
+                        key={col}
+                        type="button"
+                        role="gridcell"
+                        aria-selected={isSel}
+                        className={`hex-cell hex-cell-builder ${
+                          unit ? `occupied ${costBorderClass(unit.cost)}` : ''
+                        } ${isSel ? 'selected-hex' : ''}`}
+                        onClick={() => handleCellClick(row, col)}
+                      >
+                        {unit ? (
+                          <ChampionAvatar
+                            catalog={catalog}
+                            name={unit.unitName}
+                            apiName={unit.apiName}
+                            cost={unit.cost}
+                            stars={unit.stars}
+                            items={unit.items}
+                            size="xs"
+                            showName
+                          />
+                        ) : (
+                          <span className="hex-coord mono">
+                            {row + 1}.{col + 1}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
 
-              {/* Interactive 4x7 Hex Board */}
-              <div className="hex-board builder-hex-board" role="grid" aria-label="Bàn cờ hiện tại của tôi 4x7">
-                {[0, 1, 2, 3].map((row) => (
-                  <div
-                    key={row}
-                    className={`hex-row ${row % 2 === 1 ? 'offset' : ''}`}
-                    role="row"
-                  >
-                    {[0, 1, 2, 3, 4, 5, 6].map((col) => {
-                      const unit = cellMap.get(`${row}-${col}`);
-                      const isSel = selectedCell?.row === row && selectedCell?.col === col;
-                      return (
-                        <button
-                          key={col}
-                          type="button"
-                          role="gridcell"
-                          aria-selected={isSel}
-                          className={`hex-cell hex-cell-builder ${
-                            unit ? `occupied ${costBorderClass(unit.cost)}` : ''
-                          } ${isSel ? 'selected-hex' : ''}`}
-                          onClick={() => handleCellClick(row, col)}
-                        >
-                          {unit ? (
-                            <ChampionAvatar
-                              catalog={catalog}
-                              name={unit.unitName}
-                              apiName={unit.apiName}
-                              cost={unit.cost}
-                              stars={unit.stars}
-                              items={unit.items}
-                              size="xs"
-                              showName
-                            />
-                          ) : (
-                            <span className="hex-coord mono">
-                              {row + 1}.{col + 1}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-
-              {/* Selected Unit Quick Editor */}
-              {selectedUnit && (
-                <div className="builder-unit-editor">
-                  <div className="builder-unit-editor-head">
-                    <div className="toolbar-group" style={{ gap: '9px' }}>
-                      <ChampionAvatar
-                        catalog={catalog}
-                        name={selectedUnit.unitName}
-                        apiName={selectedUnit.apiName}
-                        cost={selectedUnit.cost}
-                        stars={selectedUnit.stars}
-                        size="sm"
-                        onSelect={onSelectChampion}
-                      />
-                      <div>
-                        <div className="builder-editor-name">
-                          {selectedUnit.unitName}{' '}
-                          <span className="mono panel-meta">({selectedUnit.cost}G)</span>
-                        </div>
-                        <div className="panel-meta">
-                          {(selectedAsset?.traits ?? []).join(' · ') || 'Set 19'}
-                        </div>
+            {/* Compact Selected Unit Inspector (appears ONLY when a unit is clicked!) */}
+            {selectedUnit && (
+              <div className="builder-unit-editor compact-editor">
+                <div className="builder-unit-editor-head">
+                  <div className="toolbar-group" style={{ gap: '8px' }}>
+                    <ChampionAvatar
+                      catalog={catalog}
+                      name={selectedUnit.unitName}
+                      apiName={selectedUnit.apiName}
+                      cost={selectedUnit.cost}
+                      stars={selectedUnit.stars}
+                      size="xs"
+                      onSelect={onSelectChampion}
+                    />
+                    <div>
+                      <div className="builder-editor-name">
+                        {selectedUnit.unitName}{' '}
+                        <span className="mono panel-meta">
+                          ({selectedUnit.cost}G · {(selectedAsset?.traits ?? []).join(' / ') || 'Set 19'})
+                        </span>
                       </div>
-                    </div>
-
-                    <div className="toolbar-group">
-                      <div className="level-toggle" role="group" aria-label="Cấp sao">
-                        {[1, 2, 3].map((st) => (
+                      <div className="toolbar-group" style={{ gap: '4px', marginTop: '3px' }}>
+                        {selectedUnit.items.map((itName, idx) => (
                           <button
-                            key={st}
+                            key={`${itName}-${idx}`}
                             type="button"
-                            className={`level-toggle-btn ${selectedUnit.stars === st ? 'active' : ''}`}
-                            onClick={() => handleSetStars(st)}
+                            className="equipped-item-chip"
+                            onClick={() => handleUnequipItem(idx)}
+                            title="Bấm để tháo trang bị"
                           >
-                            {st}★
+                            <ItemIcon catalog={catalog} nameOrId={itName} size="xs" />
+                            <span>{itName} ×</span>
                           </button>
                         ))}
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={handleSendSelectedToBench}
-                        title="Kéo tướng này xuống Hàng chờ"
-                      >
-                        Xuống Bench
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm text-danger"
-                        onClick={handleDeleteSelected}
-                      >
-                        <Trash2 size={13} aria-hidden="true" />
-                        <span>Bán</span>
-                      </button>
                     </div>
                   </div>
 
-                  <div className="builder-items-editor">
-                    <div className="builder-equipped-row">
-                      <span className="meta-subhead" style={{ margin: 0 }}>
-                        Đồ đang mang ({selectedUnit.items.length}/3):
-                      </span>
-                      {selectedUnit.items.length === 0 ? (
-                        <span className="panel-meta">Chọn trang bị bên dưới hoặc dùng nút Slam 1-click bên phải</span>
-                      ) : (
-                        <div className="toolbar-group">
-                          {selectedUnit.items.map((itName, idx) => (
-                            <button
-                              key={`${itName}-${idx}`}
-                              type="button"
-                              className="equipped-item-chip"
-                              onClick={() => handleUnequipItem(idx)}
-                            >
-                              <ItemIcon catalog={catalog} nameOrId={itName} size="xs" />
-                              <span>{itName} ×</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                  <div className="toolbar-group" style={{ gap: '5px' }}>
+                    <div className="level-toggle" role="group" aria-label="Cấp sao">
+                      {[1, 2, 3].map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          className={`level-toggle-btn ${selectedUnit.stars === st ? 'active' : ''}`}
+                          onClick={() => handleSetStars(st)}
+                        >
+                          {st}★
+                        </button>
+                      ))}
                     </div>
-
-                    {selectedUnit.items.length < 3 && (
-                      <div className="builder-item-picker">
-                        <input
-                          className="field-input builder-item-search"
-                          value={itemSearch}
-                          onChange={(e) => setItemSearch(e.target.value)}
-                          placeholder="Tìm đồ đã ghép để gắn lên tướng này..."
-                        />
-                        <div className="builder-item-grid">
-                          {craftableItems.map((it) => (
-                            <button
-                              key={it.apiName}
-                              type="button"
-                              className="builder-item-btn"
-                              onClick={() => handleEquipItem(it.nameVi)}
-                            >
-                              <ItemIcon catalog={catalog} nameOrId={it.nameVi} size="sm" />
-                              <span>{it.nameVi}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* 9-Slot Bench (Hàng chờ) */}
-              <div className="myboard-bench-box">
-                <div className="meta-subhead" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Hàng chờ — Bench ({bench.length}/9 · bấm tướng để đẩy lên sân)</span>
-                  {bench.length > 0 && (
                     <button
                       type="button"
-                      className="table-link-btn panel-meta"
-                      onClick={() => setBench([])}
+                      className="btn btn-sm"
+                      onClick={handleSendSelectedToBench}
                     >
-                      Xóa Bench
+                      Xuống Bench
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm text-danger"
+                      onClick={handleDeleteSelected}
+                      aria-label={`Bán ${selectedUnit.unitName}`}
+                    >
+                      <Trash2 size={13} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <div className="myboard-bench-row">
-                  {bench.map((b) => (
-                    <div key={b.id} className="bench-slot occupied">
-                      <button
-                        type="button"
-                        className="bench-unit-btn"
-                        onClick={() => handleMoveBenchToBoard(b)}
-                        title={`Đẩy ${b.unitName} (${b.stars}★) lên sân đấu`}
-                      >
-                        <ChampionAvatar
-                          catalog={catalog}
-                          name={b.unitName}
-                          apiName={b.apiName}
-                          cost={b.cost}
-                          stars={b.stars}
-                          size="xs"
-                          showName
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        className="staged-snap-del"
-                        onClick={() => setBench((prev) => prev.filter((x) => x.id !== b.id))}
-                        aria-label={`Bán ${b.unitName} khỏi hàng chờ`}
-                      >
-                        ×
-                      </button>
+
+                {selectedUnit.items.length < 3 && (
+                  <details className="cockpit-disclosure">
+                    <summary>
+                      <span>+ Gắn trang bị đã ghép ({selectedUnit.items.length}/3)</span>
+                    </summary>
+                    <div className="cockpit-disclosure-body">
+                      <input
+                        className="field-input builder-item-search"
+                        value={itemSearch}
+                        onChange={(e) => setItemSearch(e.target.value)}
+                        placeholder="Tìm đồ gắn lên tướng..."
+                      />
+                      <div className="builder-item-grid">
+                        {craftableItems.map((it) => (
+                          <button
+                            key={it.apiName}
+                            type="button"
+                            className="builder-item-btn"
+                            onClick={() => handleEquipItem(it.nameVi)}
+                          >
+                            <ItemIcon catalog={catalog} nameOrId={it.nameVi} size="sm" />
+                            <span>{it.nameVi}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  ))}
-                  {Array.from({ length: Math.max(0, 9 - bench.length) }).map((_, i) => (
-                    <div key={`empty-${i}`} className="bench-slot empty mono">
-                      B{bench.length + i + 1}
-                    </div>
-                  ))}
-                </div>
+                  </details>
+                )}
+              </div>
+            )}
+
+            {/* Compact 9-Slot Bench */}
+            <div className="myboard-bench-box">
+              <div className="cockpit-sec-head">
+                <span className="meta-subhead">
+                  Hàng chờ — Bench ({bench.length}/9 · bấm đẩy lên sân)
+                </span>
+                {bench.length > 0 && (
+                  <button
+                    type="button"
+                    className="table-link-btn panel-meta"
+                    onClick={() => setBench([])}
+                  >
+                    Xóa Bench
+                  </button>
+                )}
+              </div>
+              <div className="myboard-bench-row">
+                {bench.map((b) => (
+                  <div key={b.id} className="bench-slot occupied">
+                    <button
+                      type="button"
+                      className="bench-unit-btn"
+                      onClick={() => handleMoveBenchToBoard(b)}
+                      title={`Đẩy ${b.unitName} (${b.stars}★) lên sân đấu`}
+                    >
+                      <ChampionAvatar
+                        catalog={catalog}
+                        name={b.unitName}
+                        apiName={b.apiName}
+                        cost={b.cost}
+                        stars={b.stars}
+                        size="xs"
+                        showName
+                      />
+                    </button>
+                    <button
+                      type="button"
+                      className="staged-snap-del"
+                      onClick={() => setBench((prev) => prev.filter((x) => x.id !== b.id))}
+                      aria-label={`Bán ${b.unitName} khỏi hàng chờ`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                {Array.from({ length: Math.max(0, 9 - bench.length) }).map((_, i) => (
+                  <div key={`empty-${i}`} className="bench-slot empty mono">
+                    B{bench.length + i + 1}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Compact 2-Tab Input Tray: Loose Components OR 94-Champion Roster */}
+            <div className="myboard-tray">
+              <div className="cockpit-tablist" role="tablist" aria-label="Nhập mảnh đồ hoặc thêm tướng">
+                <button
+                  type="button"
+                  role="tab"
+                  id="myboard-tray-loose"
+                  className="cockpit-tab"
+                  aria-selected={leftTrayTab === 'loose'}
+                  onClick={() => setLeftTrayTab('loose')}
+                >
+                  <Hammer size={13} aria-hidden="true" />
+                  <span>Mảnh đồ rời</span>
+                  <span className="cockpit-badge mono">{looseComponents.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="myboard-tray-roster"
+                  className="cockpit-tab"
+                  aria-selected={leftTrayTab === 'roster'}
+                  onClick={() => setLeftTrayTab('roster')}
+                >
+                  <UserPlus size={13} aria-hidden="true" />
+                  <span>Thêm tướng Set 19</span>
+                </button>
               </div>
 
-              {/* Loose Components Held (Kho mảnh đồ rời) */}
-              <div>
-                <div className="meta-subhead" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Kho mảnh đồ rời đang dư ({looseComponents.length} mảnh)</span>
+              <div
+                role="tabpanel"
+                aria-labelledby="myboard-tray-loose"
+                hidden={leftTrayTab !== 'loose'}
+                className="myboard-tray-body"
+              >
+                <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
+                  <span className="meta-subhead">Bấm mảnh đồ đang dư (1× / 2×)</span>
                   {looseComponents.length > 0 && (
                     <button
                       type="button"
@@ -907,19 +994,19 @@ export function MyBoardView({
                     </button>
                   )}
                 </div>
-                <div className="myboard-loose-grid">
+                <div className="compact-comp-grid">
                   {BASE_COMPONENTS.map((compName) => {
                     const count = looseComponents.filter((x) => x === compName).length;
                     return (
                       <button
                         key={compName}
                         type="button"
-                        className={`component-btn live-comp-btn ${count > 0 ? 'selected' : ''}`}
+                        className={`compact-comp-btn ${count > 0 ? 'selected' : ''}`}
                         onClick={() => toggleLooseComponent(compName)}
                       >
-                        <span className="toolbar-group" style={{ gap: '5px' }}>
-                          <ItemIcon catalog={catalog} nameOrId={compName} size="xs" />
-                          <span>{compName}</span>
+                        <ItemIcon catalog={catalog} nameOrId={compName} size="xs" />
+                        <span className="compact-comp-lbl">
+                          {SHORT_COMPONENT_LABELS[compName] ?? compName}
                         </span>
                         {count > 0 && <span className="comp-count mono">×{count}</span>}
                       </button>
@@ -927,280 +1014,174 @@ export function MyBoardView({
                   })}
                 </div>
               </div>
-            </div>
-          </section>
 
-          {/* Compact 94-Champion Quick Picker (Target: Board or Bench) */}
-          <section className="panel-card" aria-label="Chọn nhanh tướng thêm vào Sân hoặc Hàng chờ">
-            <div className="panel-head builder-roster-head">
-              <div className="toolbar-group">
-                <span className="panel-title">Thêm tướng Set 19</span>
-                <div className="level-toggle" role="group" aria-label="Nơi thêm tướng">
-                  <button
-                    type="button"
-                    className={`level-toggle-btn ${addTarget === 'board' ? 'active' : ''}`}
-                    onClick={() => setAddTarget('board')}
-                  >
-                    Lên Sân
-                  </button>
-                  <button
-                    type="button"
-                    className={`level-toggle-btn ${addTarget === 'bench' ? 'active' : ''}`}
-                    onClick={() => setAddTarget('bench')}
-                  >
-                    Vào Bench
-                  </button>
-                </div>
-              </div>
-
-              <div className="toolbar-group">
-                <div className="meta-search-box" style={{ minWidth: '175px' }}>
-                  <Search size={13} className="meta-search-icon" aria-hidden="true" />
-                  <input
-                    className="field-input meta-search-input"
-                    value={champSearch}
-                    onChange={(e) => setChampSearch(e.target.value)}
-                    placeholder="Tìm tướng / tộc..."
-                    aria-label="Tìm tướng thêm vào bàn của tôi"
-                  />
-                </div>
-                <div className="cost-filter-group">
-                  {[0, 1, 2, 3, 4, 5].map((c) => (
+              <div
+                role="tabpanel"
+                aria-labelledby="myboard-tray-roster"
+                hidden={leftTrayTab !== 'roster'}
+                className="myboard-tray-body"
+              >
+                <div className="toolbar-group" style={{ justifyContent: 'space-between', marginBottom: '6px' }}>
+                  <div className="level-toggle" role="group" aria-label="Nơi thêm tướng">
                     <button
-                      key={c}
                       type="button"
-                      className={`cost-filter-btn ${costFilter === c ? 'active' : ''}`}
-                      onClick={() => setCostFilter(c)}
+                      className={`level-toggle-btn ${addTarget === 'board' ? 'active' : ''}`}
+                      onClick={() => setAddTarget('board')}
                     >
-                      {c === 0 ? 'All' : c === 5 ? '5G+' : `${c}G`}
+                      Lên Sân
                     </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+                    <button
+                      type="button"
+                      className={`level-toggle-btn ${addTarget === 'bench' ? 'active' : ''}`}
+                      onClick={() => setAddTarget('bench')}
+                    >
+                      Vào Bench
+                    </button>
+                  </div>
 
-            <div className="builder-roster-grid" style={{ maxHeight: '220px' }}>
-              {filteredChampions.map((champ) => {
-                const onBoard = placedKeys.has(normalizeClientKey(champ.name));
-                return (
-                  <button
-                    key={champ.id}
-                    type="button"
-                    className={`roster-champ-tile ${onBoard ? 'on-board' : ''}`}
-                    onClick={() => handleRosterClick(champ)}
-                    title={`Thêm ${champ.name} (${champ.cost}G) vào ${addTarget === 'board' ? 'Sân' : 'Bench'}`}
-                  >
-                    <div className={`champ-avatar-frame avatar-sm ${costBorderClass(champ.cost)}`}>
-                      <img
-                        src={champ.iconUrl}
-                        alt={champ.name}
-                        loading="lazy"
-                        decoding="async"
-                        className="champ-avatar-img"
+                  <div className="toolbar-group" style={{ gap: '6px' }}>
+                    <div className="meta-search-box" style={{ minWidth: '140px' }}>
+                      <Search size={12} className="meta-search-icon" aria-hidden="true" />
+                      <input
+                        className="field-input meta-search-input"
+                        value={champSearch}
+                        onChange={(e) => setChampSearch(e.target.value)}
+                        placeholder="Tìm tướng..."
+                        aria-label="Tìm tướng thêm vào bàn của tôi"
                       />
                     </div>
-                    <span className="roster-champ-name">{champ.name}</span>
-                    <span className="roster-champ-cost mono">{champ.cost}G</span>
-                    {onBoard && <span className="roster-placed-dot" aria-label="Đang trên sân" />}
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </div>
-
-        {/* RIGHT (46%): LIVE TAILORED RECOMMENDATIONS FOR MY EXACT BOARD */}
-        <div className="live-col-right">
-          {/* 1. DeepSeek AI Immediate 3-Action Coach + Optional Screen Capture */}
-          <section className="panel-card" aria-label="Đề xuất 3 hành động ngay từ DeepSeek AI">
-            <div className="panel-head builder-roster-head">
-              <span className="panel-title">
-                <Sparkles size={14} style={{ color: 'var(--accent)' }} aria-hidden="true" />
-                <span>AI DeepSeek Chốt 3 Việc Làm Ngay (Cho Đúng Bàn Này)</span>
-              </span>
-              <div className="toolbar-group">
-                <button
-                  type="button"
-                  className={`btn btn-sm ${screenActive ? 'btn-primary' : ''}`}
-                  onClick={() => void handleToggleScreenShare()}
-                  title="Tùy chọn: chia sẻ màn hình để AI nhìn trực tiếp bàn của bạn"
-                >
-                  {screenActive ? <MonitorOff size={12} aria-hidden="true" /> : <Monitor size={12} aria-hidden="true" />}
-                  <span>{screenActive ? 'Dừng màn hình' : 'Chia sẻ màn hình'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => uploadInputRef.current?.click()}
-                >
-                  <ImagePlus size={12} aria-hidden="true" />
-                  <span>Đính ảnh</span>
-                </button>
-                <input
-                  ref={uploadInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="sr-only"
-                  onChange={handleUploadBoardScreenshot}
-                />
-              </div>
-            </div>
-
-            <div className="live-card-body">
-              {screenActive && (
-                <div className="practice-preview-row">
-                  <video ref={screenVideoRef} muted playsInline className="practice-video-preview" />
-                  <div className="panel-meta">
-                    Đang kết nối luồng màn hình — khi bấm <strong>&quot;AI DeepSeek Phân Tích Bàn Này&quot;</strong>,
-                    hệ thống sẽ tự chụp khung hình mới nhất kèm danh sách tướng &amp; đồ trên sân.
+                    <div className="cost-filter-group">
+                      {[0, 1, 2, 3, 4, 5].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          className={`cost-filter-btn ${costFilter === c ? 'active' : ''}`}
+                          onClick={() => setCostFilter(c)}
+                        >
+                          {c === 0 ? 'All' : `${c}G`}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              )}
 
-              {capturedBoardImg && !screenActive && (
-                <div className="toolbar-group">
-                  <span className="policy-clean-badge">Đã đính kèm 1 ảnh bàn cờ cho DeepSeek Vision</span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setCapturedBoardImg(null)}
-                  >
-                    Gỡ ảnh
-                  </button>
-                </div>
-              )}
-
-              <div className="voice-controls-row">
-                <input
-                  className="field-input"
-                  style={{ flex: 1 }}
-                  value={aiNote}
-                  onChange={(e) => setAiNote(e.target.value)}
-                  placeholder="Hỏi thêm cho bàn này (VD: Có nên xả tiền tìm Jhin 2★ ngay bây giờ không?)..."
-                  aria-label="Câu hỏi thêm cho bàn cờ hiện tại"
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => void handleAskDeepSeekAdvise(screenActive)}
-                  disabled={aiLoading}
-                >
-                  {aiLoading ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <Camera size={13} aria-hidden="true" />}
-                  <span>Phân tích ngay</span>
-                </button>
-              </div>
-
-              {!quota?.aiConfigured && (
-                <input
-                  type="password"
-                  className="field-input builder-item-search"
-                  value={sessionApiKey}
-                  onChange={(e) => setSessionApiKey(e.target.value)}
-                  placeholder="Tùy chọn: dán khóa DeepSeek sk-... tạm thời để gọi AI thật"
-                  aria-label="Khóa DeepSeek phiên tạm"
-                />
-              )}
-
-              {aiResult ? (
-                <div className="builder-ai-card">
-                  <div className="builder-ai-head">
-                    <strong>Đề xuất cho bàn Lv{level} · Vòng {stage}</strong>
-                    <span className="panel-meta mono">{aiResult.meta}</span>
-                  </div>
-                  <SafeMarkdown text={aiResult.markdown} />
-                  {aiRecommendedComp && (
-                    <div className="toolbar-group" style={{ marginTop: '6px' }}>
+                <div className="builder-roster-grid" style={{ maxHeight: '190px', padding: 0 }}>
+                  {filteredChampions.map((champ) => {
+                    const onBoard = placedKeys.has(normalizeClientKey(champ.name));
+                    return (
                       <button
+                        key={champ.id}
                         type="button"
-                        className="btn btn-sm"
-                        onClick={() => onPinToLiveCoach(aiRecommendedComp)}
+                        className={`roster-champ-tile ${onBoard ? 'on-board' : ''}`}
+                        onClick={() => handleRosterClick(champ)}
+                        title={`Thêm ${champ.name} (${champ.cost}G) vào ${addTarget === 'board' ? 'Sân' : 'Bench'}`}
                       >
-                        Ghim {aiRecommendedComp.nameVi} sang Live Coach
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="panel-meta">
-                  Bấm <strong>&quot;Phân tích ngay&quot;</strong> để nhận 3 hành động tức thì từ DeepSeek AI, hoặc xem ngay 3 bảng đề xuất <strong>0ms tự động</strong> bên dưới!
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* 2. Best +1 Spike Units (0ms across all 94 champions) */}
-          <section className="panel-card" aria-label="Đề xuất tướng +1 mạnh nhất nên thêm tiếp theo">
-            <div className="panel-head">
-              <span className="panel-title">
-                <TrendingUp size={14} style={{ color: 'var(--success)' }} aria-hidden="true" />
-                <span>Tướng +1 Mạnh Nhất Nên Thêm Tiếp Theo (0ms)</span>
-              </span>
-              <span className="panel-meta">Lọc theo tỉ lệ cửa hàng Lv{level}</span>
-            </div>
-            <div className="live-card-body">
-              <div className="plusone-grid">
-                {report.bestPlusOneUnits.map((opt) => (
-                  <article key={opt.champion.id} className="plusone-card">
-                    <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
-                      <ChampionAvatar
-                        catalog={catalog}
-                        name={opt.champion.name}
-                        apiName={opt.champion.id}
-                        cost={opt.champion.cost}
-                        size="sm"
-                        onSelect={onSelectChampion}
-                      />
-                      <div style={{ minWidth: 0 }}>
-                        <div className="pivot-comp-name">
-                          {opt.champion.name}{' '}
-                          <span className="mono panel-meta">
-                            ({opt.champion.cost}G · {opt.roleTag})
-                          </span>
+                        <div className={`champ-avatar-frame avatar-sm ${costBorderClass(champ.cost)}`}>
+                          <img
+                            src={champ.iconUrl}
+                            alt={champ.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="champ-avatar-img"
+                          />
                         </div>
-                        <div className="panel-meta">{opt.reason}</div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        addUnitToBoard(opt.champion, null);
-                        onNotify(`Đã thêm ${opt.champion.name} lên sân đấu của bạn!`);
-                      }}
-                    >
-                      <Plus size={12} aria-hidden="true" />
-                      <span>Thêm</span>
-                    </button>
-                  </article>
+                        <span className="roster-champ-name">{champ.name}</span>
+                        <span className="roster-champ-cost mono">{champ.cost}G</span>
+                        {onBoard && <span className="roster-placed-dot" aria-label="Đang trên sân" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* RIGHT (45%): Clean 3-Tab Recommendations Dock (0ms Actions | Paths | DeepSeek AI) */}
+        <section className="panel-card cockpit-panel" aria-label="Đề xuất tức thì cho bàn cờ của tôi">
+          <div className="cockpit-tablist" role="tablist" aria-label="Các bảng đề xuất cho bàn cờ">
+            <button
+              type="button"
+              role="tab"
+              id="myboard-tab-actions"
+              className="cockpit-tab"
+              aria-selected={rightTab === 'actions'}
+              onClick={() => setRightTab('actions')}
+            >
+              <TrendingUp size={13} aria-hidden="true" />
+              <span>Hành động 0ms</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="myboard-tab-paths"
+              className="cockpit-tab"
+              aria-selected={rightTab === 'paths'}
+              onClick={() => setRightTab('paths')}
+            >
+              <ArrowRightLeft size={13} aria-hidden="true" />
+              <span>Lộ trình bài</span>
+              {report.transitionPaths[0] && (
+                <span className="cockpit-badge mono">{report.transitionPaths[0].matchScore}%</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              id="myboard-tab-ai"
+              className="cockpit-tab"
+              aria-selected={rightTab === 'ai'}
+              onClick={() => setRightTab('ai')}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI DeepSeek</span>
+              {aiResult && <span className="live-dot-pulse" aria-label="Đã có kết quả AI" />}
+            </button>
+          </div>
+
+          {/* RIGHT TAB 1: Instant 0ms Slam + Best +1 Spike Units (Zero Scroll!) */}
+          <div
+            role="tabpanel"
+            aria-labelledby="myboard-tab-actions"
+            hidden={rightTab !== 'actions'}
+            className="cockpit-panel-body"
+          >
+            {report.boardAlerts.length > 0 && (
+              <div className="myboard-alerts-row">
+                {report.boardAlerts.map((alert, i) => (
+                  <div key={i} className="myboard-alert-pill">
+                    <AlertTriangle size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} aria-hidden="true" />
+                    <span>{alert}</span>
+                  </div>
                 ))}
               </div>
-            </div>
-          </section>
+            )}
 
-          {/* 3. Best Item Slam Targets on YOUR Current Board (1-Click Craft & Equip!) */}
-          <section className="panel-card" aria-label="Đề xuất ghép mảnh đồ rời và lắp lên đúng tướng">
-            <div className="panel-head">
-              <span className="panel-title">
-                <Hammer size={14} style={{ color: 'var(--accent)' }} aria-hidden="true" />
-                <span>Ghép Mảnh Rời &amp; Lắp Lên Tướng Trên Sân (1-Click)</span>
-              </span>
-              <span className="panel-meta mono">{report.slamRecommendations.length} gợi ý</span>
-            </div>
-            <div className="live-card-body">
+            {/* 1-Click Slam Targets */}
+            <div>
+              <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
+                <span className="meta-subhead">
+                  Ghép mảnh rời &amp; Lắp lên sân (1-Click)
+                </span>
+                <span className="panel-meta mono">{report.slamRecommendations.length} gợi ý</span>
+              </div>
+
               {report.slamRecommendations.length === 0 ? (
-                <div className="panel-meta">
-                  Chọn ít nhất 2 mảnh đồ rời bên trái để nhận đề xuất món Slam và tướng cầm phù hợp nhất trên sân.
+                <div className="panel-meta" style={{ fontSize: '12px' }}>
+                  Chọn ít nhất 2 mảnh đồ rời bên trái để nhận gợi ý ghép đồ Slam ngay.
                 </div>
               ) : (
                 <div className="pivot-list">
-                  {report.slamRecommendations.map((rec) => (
-                    <div key={rec.item.apiName} className="slam-target-row">
+                  {report.slamRecommendations.slice(0, 3).map((rec) => (
+                    <div key={rec.item.apiName} className="slam-target-row compact">
                       <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
-                        <ItemIcon catalog={catalog} nameOrId={rec.item.nameVi} size="md" />
+                        <ItemIcon catalog={catalog} nameOrId={rec.item.nameVi} size="sm" />
                         <div style={{ minWidth: 0 }}>
                           <div className="pivot-comp-name">
                             {rec.item.nameVi}{' '}
-                            {rec.isBisMatch && <span className="uncontested-badge">Chuẩn BiS</span>}
+                            {rec.isBisMatch && <span className="uncontested-badge">BiS</span>}
                           </div>
                           <div className="panel-meta">
                             {rec.item.recipe.join(' + ')} · {rec.reason}
@@ -1223,76 +1204,251 @@ export function MyBoardView({
                 </div>
               )}
             </div>
-          </section>
 
-          {/* 4. Top 3 Transition Diff Paths: Keep / Replace / Missing */}
-          <section className="panel-card" aria-label="Lộ trình giữ bán và thay tướng lên khung Top 4">
-            <div className="panel-head">
-              <span className="panel-title">
-                <ArrowRightLeft size={14} style={{ color: 'var(--accent)' }} aria-hidden="true" />
-                <span>Lộ Trình Nâng Cấp Từ Bàn Hiện Tại (Giữ / Thay / Tìm)</span>
-              </span>
-            </div>
-            <div className="live-card-body">
-              <div className="pivot-list">
-                {report.transitionPaths.map((path) => (
-                  <article key={path.comp.id} className="transition-diff-card">
-                    <div className="pivot-card-head">
-                      <div className="toolbar-group" style={{ gap: '7px' }}>
-                        <span className={`tier-badge tier-${path.comp.tier.toLowerCase()}`}>
-                          {path.comp.tier}
-                        </span>
-                        <div>
-                          <div className="pivot-comp-name">{path.comp.nameVi}</div>
-                          <div className="panel-meta mono">
-                            Khớp {path.matchScore}% · {path.comp.playstyle} · Top4 {path.comp.top4Rate}%
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => onPinToLiveCoach(path.comp)}
-                      >
-                        Theo bài này
-                      </button>
-                    </div>
+            {/* Top 4 Best +1 Spike Units */}
+            <div style={{ marginTop: '4px' }}>
+              <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
+                <span className="meta-subhead">Tướng +1 mạnh nhất nên thêm tiếp theo</span>
+                <span className="panel-meta mono">Shop Lv{level}</span>
+              </div>
 
-                    <div className="diff-rows">
-                      <div className="diff-group">
-                        <span className="diff-badge keep">Giữ ({path.keepUnits.length})</span>
-                        <div className="diff-names">
-                          {path.keepUnits.length > 0
-                            ? path.keepUnits
-                                .map((u) => `${u.name}${u.fromBench ? ' (Bench)' : ''}`)
-                                .join(', ')
-                            : 'Chưa có tướng khớp'}
+              <div className="plusone-grid">
+                {report.bestPlusOneUnits.map((opt) => (
+                  <article key={opt.champion.id} className="plusone-card compact">
+                    <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
+                      <ChampionAvatar
+                        catalog={catalog}
+                        name={opt.champion.name}
+                        apiName={opt.champion.id}
+                        cost={opt.champion.cost}
+                        size="xs"
+                        onSelect={onSelectChampion}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="pivot-comp-name">
+                          {opt.champion.name}{' '}
+                          <span className="mono panel-meta">
+                            ({opt.champion.cost}G · {opt.roleTag})
+                          </span>
                         </div>
-                      </div>
-
-                      {path.replaceUnits.length > 0 && (
-                        <div className="diff-group">
-                          <span className="diff-badge replace">Bán thay ({path.replaceUnits.length})</span>
-                          <div className="diff-names">
-                            {path.replaceUnits.map((u) => u.unitName).join(', ')}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="diff-group">
-                        <span className="diff-badge missing">Cần tìm ({path.missingUnits.length})</span>
-                        <div className="diff-names">
-                          {path.missingUnits.slice(0, 6).map((u) => u.name).join(', ')}
-                        </div>
+                        <div className="panel-meta">{opt.reason}</div>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        addUnitToBoard(opt.champion, null);
+                        onNotify(`Đã thêm ${opt.champion.name} lên sân đấu!`);
+                      }}
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      <span>Thêm</span>
+                    </button>
                   </article>
                 ))}
               </div>
             </div>
-          </section>
-        </div>
+          </div>
+
+          {/* RIGHT TAB 2: Top 3 Transition Diff Paths (Keep / Replace / Missing) */}
+          <div
+            role="tabpanel"
+            aria-labelledby="myboard-tab-paths"
+            hidden={rightTab !== 'paths'}
+            className="cockpit-panel-body"
+          >
+            <div className="meta-subhead">
+              Lộ trình nâng cấp từ bàn hiện tại (Giữ / Bán thay / Cần tìm)
+            </div>
+            <div className="pivot-list">
+              {report.transitionPaths.map((path) => (
+                <article key={path.comp.id} className="transition-diff-card">
+                  <div className="pivot-card-head">
+                    <div className="toolbar-group" style={{ gap: '7px' }}>
+                      <span className={`tier-badge tier-${path.comp.tier.toLowerCase()}`}>
+                        {path.comp.tier}
+                      </span>
+                      <div>
+                        <div className="pivot-comp-name">{path.comp.nameVi}</div>
+                        <div className="panel-meta mono">
+                          Khớp {path.matchScore}% · {path.comp.playstyle} · Top4 {path.comp.top4Rate}%
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onPinToLiveCoach(path.comp)}
+                    >
+                      Theo bài này
+                    </button>
+                  </div>
+
+                  <div className="diff-rows">
+                    <div className="diff-group">
+                      <span className="diff-badge keep">Giữ ({path.keepUnits.length})</span>
+                      <div className="diff-names">
+                        {path.keepUnits.length > 0
+                          ? path.keepUnits
+                              .map((u) => `${u.name}${u.fromBench ? ' (Bench)' : ''}`)
+                              .join(', ')
+                          : 'Chưa có tướng khớp'}
+                      </div>
+                    </div>
+
+                    {path.replaceUnits.length > 0 && (
+                      <div className="diff-group">
+                        <span className="diff-badge replace">
+                          Bán thay ({path.replaceUnits.length})
+                        </span>
+                        <div className="diff-names">
+                          {path.replaceUnits.map((u) => u.unitName).join(', ')}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="diff-group">
+                      <span className="diff-badge missing">Cần tìm ({path.missingUnits.length})</span>
+                      <div className="diff-names">
+                        {path.missingUnits.slice(0, 6).map((u) => u.name).join(', ')}
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          {/* RIGHT TAB 3: DeepSeek AI 3-Action Coach + Screen Capture */}
+          <div
+            role="tabpanel"
+            aria-labelledby="myboard-tab-ai"
+            hidden={rightTab !== 'ai'}
+            className="cockpit-panel-body"
+          >
+            <div className="cockpit-sec-head">
+              <span className="meta-subhead">DeepSeek chốt 3 việc làm ngay cho đúng bàn này</span>
+              <div className="toolbar-group" style={{ gap: '5px' }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${screenActive ? 'btn-primary' : ''}`}
+                  onClick={() => void handleToggleScreenShare()}
+                >
+                  {screenActive ? <MonitorOff size={12} aria-hidden="true" /> : <Monitor size={12} aria-hidden="true" />}
+                  <span>{screenActive ? 'Dừng màn hình' : 'Chia sẻ màn hình'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => uploadInputRef.current?.click()}
+                >
+                  <ImagePlus size={12} aria-hidden="true" />
+                  <span>Đính ảnh</span>
+                </button>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="sr-only"
+                  onChange={handleUploadBoardScreenshot}
+                />
+              </div>
+            </div>
+
+            {screenActive && (
+              <div className="practice-preview-row">
+                <video ref={screenVideoRef} muted playsInline className="practice-video-preview" />
+                <div className="panel-meta">
+                  Đang kết nối luồng màn hình — bấm <strong>Phân tích ngay</strong> để gửi ảnh kèm danh sách tướng &amp; đồ trên sân.
+                </div>
+              </div>
+            )}
+
+            {capturedBoardImg && !screenActive && (
+              <div className="toolbar-group">
+                <span className="policy-clean-badge">Đã đính 1 ảnh bàn cờ cho DeepSeek Vision</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setCapturedBoardImg(null)}
+                >
+                  Gỡ ảnh
+                </button>
+              </div>
+            )}
+
+            <div className="voice-controls-row">
+              <input
+                className="field-input"
+                style={{ flex: 1 }}
+                value={aiNote}
+                onChange={(e) => setAiNote(e.target.value)}
+                placeholder="Hỏi thêm cho bàn này (VD: Nên xả tiền tìm Jhin 2★ không?)..."
+                aria-label="Câu hỏi thêm cho bàn cờ hiện tại"
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void handleAskDeepSeekAdvise(screenActive)}
+                disabled={aiLoading}
+              >
+                {aiLoading ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <Camera size={13} aria-hidden="true" />}
+                <span>Phân tích ngay</span>
+              </button>
+            </div>
+
+            {aiResult ? (
+              <div className="builder-ai-card">
+                <div className="builder-ai-head">
+                  <strong>
+                    Đề xuất cho bàn Lv{level} · Vòng {stage}
+                  </strong>
+                  <span className="panel-meta mono">{aiResult.meta}</span>
+                </div>
+                <SafeMarkdown text={aiResult.markdown} />
+                {aiRecommendedComp && (
+                  <div className="toolbar-group" style={{ marginTop: '6px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onPinToLiveCoach(aiRecommendedComp)}
+                    >
+                      Ghim {aiRecommendedComp.nameVi} sang Live Coach
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="panel-meta" style={{ fontSize: '12.5px' }}>
+                Bấm <strong>Phân tích ngay</strong> để nhận đúng 3 việc làm tức thì (Nâng cấp, Ghép đồ, Kinh tế) theo đúng máu và vàng hiện tại.
+              </div>
+            )}
+
+            {!quota?.aiConfigured && (
+              <details className="cockpit-disclosure">
+                <summary>
+                  <KeyRound size={12} aria-hidden="true" />
+                  <span>Cài khóa DeepSeek sk-... tạm thời (tùy chọn)</span>
+                </summary>
+                <div className="cockpit-disclosure-body">
+                  <input
+                    type="password"
+                    className="field-input builder-item-search"
+                    value={sessionApiKey}
+                    onChange={(e) => setSessionApiKey(e.target.value)}
+                    placeholder="sk-... (DeepSeek Vision, chỉ giữ tạm trong trình duyệt)"
+                    aria-label="Khóa DeepSeek phiên tạm"
+                  />
+                </div>
+              </details>
+            )}
+          </div>
+        </section>
       </div>
+
+      {/* Subtle Web-Only Ad Slot placed cleanly BELOW the coaching workspace */}
+      <AdBannerSlot plan={plan} slotName="MYBOARD-BOTTOM" onUpgradeClick={onGoPricing} />
     </div>
   );
 }
