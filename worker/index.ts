@@ -37,6 +37,10 @@ import {
   normalizeRegion,
 } from './riotApi';
 import {
+  getActiveRewardWeightsFromD1,
+  recordRewardDecisionFeedbackToD1,
+} from './rewardWeights';
+import {
   autoCompleteTeamBoard,
   loadTeamBuildFromD1,
   saveTeamBuildToD1,
@@ -50,6 +54,7 @@ import type {
   MyBoardAdviseRequest,
   PlayerAnalysisPayload,
   PlayerMatchRecord,
+  RewardDecisionFeedbackRequest,
 } from './types';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -863,10 +868,13 @@ app.post('/api/my-board/advise', async (c) => {
 
   const meta = await getOwnedMetaFromD1(c.env.DB);
   const req: MyBoardAdviseRequest = {
-    stage: body.stage || '3-2',
-    level: Number(body.level || 6),
-    gold: Number(body.gold ?? 30),
-    hp: Number(body.hp ?? 75),
+    stage: body.stage || '2-1',
+    level: Number(body.level || 4),
+    gold: Number(body.gold ?? 10),
+    hp: Number(body.hp ?? 100),
+    streak: typeof body.streak === 'number' ? body.streak : undefined,
+    shopUnits: Array.isArray(body.shopUnits) ? body.shopUnits.slice(0, 5) : undefined,
+    rewardSummary: typeof body.rewardSummary === 'string' ? body.rewardSummary.slice(0, 320) : undefined,
     board: Array.isArray(body.board) ? body.board : [],
     bench: Array.isArray(body.bench) ? body.bench : [],
     looseComponents: Array.isArray(body.looseComponents) ? body.looseComponents : [],
@@ -878,6 +886,54 @@ app.post('/api/my-board/advise', async (c) => {
 
   const result = await adviseMyCurrentBoard(c.env, plan, req, meta.comps, meta.items);
   return c.json({ ...result, quota });
+});
+
+app.get('/api/reward/weights', async (c) => {
+  try {
+    const profile = await getActiveRewardWeightsFromD1(c.env.DB, c.env.ACTIVE_SET_LABEL);
+    return c.json(profile, 200, {
+      'Cache-Control': 'public, max-age=120',
+    });
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'api_reward_weights_error',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return c.json({ error: 'Không thể tải trọng số Reward Engine từ D1.' }, 500);
+  }
+});
+
+app.post('/api/reward/feedback', async (c) => {
+  const body = await c.req
+    .json<Partial<RewardDecisionFeedbackRequest>>()
+    .catch(() => ({} as Partial<RewardDecisionFeedbackRequest>));
+
+  if (!body.actionType || !body.stage) {
+    return c.json({ error: 'Thiếu actionType hoặc stage.' }, 400);
+  }
+
+  try {
+    const res = await recordRewardDecisionFeedbackToD1(c.env.DB, c.env.ACTIVE_SET_LABEL, {
+      patchVersion: body.patchVersion,
+      stage: body.stage,
+      streak: Number(body.streak ?? 0),
+      actionType: body.actionType,
+      predictedEv: Number(body.predictedEv ?? 0),
+      followed: Boolean(body.followed),
+      features: body.features,
+    });
+    return c.json(res);
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        message: 'api_reward_feedback_error',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return c.json({ error: 'Không thể lưu telemetry quyết định.' }, 500);
+  }
 });
 
 app.post('/api/admin/sync', async (c) => {

@@ -15,6 +15,7 @@ import {
   fetchOwnedMeta,
   fetchPatchDigest,
   fetchQuotaStatus,
+  fetchRewardWeights,
   generateClimbPlan,
   loadColorScheme,
   loadSavedClimbPlan,
@@ -41,6 +42,7 @@ import type {
   PlayerAnalysisPayload,
   PlayerMatchRecord,
   QuotaStatus,
+  RewardWeightsProfile,
   RiotPlatformRegion,
   SavedBuildRecord,
   SingleMatchAuditResult,
@@ -101,6 +103,7 @@ export function App() {
   const [catalog, setCatalog] = useState<CatalogPayload | null>(null);
   const [meta, setMeta] = useState<MetaApiResponse | null>(null);
   const [patchDigest, setPatchDigest] = useState<PatchDigestPayload | null>(null);
+  const [rewardWeights, setRewardWeights] = useState<RewardWeightsProfile | null>(null);
   const [metaLoading, setMetaLoading] = useState(true);
   const [syncingRiot, setSyncingRiot] = useState(false);
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
@@ -169,17 +172,19 @@ export function App() {
     async (activePlan: PlanMode) => {
       setMetaLoading(true);
       try {
-        const [metaRes, quotaRes, catalogRes, digestRes] = await Promise.allSettled([
+        const [metaRes, quotaRes, catalogRes, digestRes, rewardRes] = await Promise.allSettled([
           fetchOwnedMeta(activePlan),
           fetchQuotaStatus(activePlan),
           fetchCatalog(activePlan),
           fetchPatchDigest(activePlan),
+          fetchRewardWeights(activePlan),
         ]);
 
         if (metaRes.status === 'fulfilled') setMeta(metaRes.value);
         if (quotaRes.status === 'fulfilled') setQuota(quotaRes.value);
         if (catalogRes.status === 'fulfilled') setCatalog(catalogRes.value);
         if (digestRes.status === 'fulfilled') setPatchDigest(digestRes.value.digest);
+        if (rewardRes.status === 'fulfilled') setRewardWeights(rewardRes.value);
 
         if (metaRes.status === 'rejected') {
           const reason = metaRes.reason;
@@ -568,6 +573,7 @@ export function App() {
             comps={meta?.comps ?? []}
             items={meta?.items ?? []}
             quota={quota}
+            rewardWeights={rewardWeights}
             onQuotaUpdate={setQuota}
             onPinToLiveCoach={handlePinCompToLive}
             onSelectChampion={(name) => setInspectChampionName(name)}

@@ -377,6 +377,9 @@ export interface MyBoardAdviseRequest {
   level: number;
   gold: number;
   hp: number;
+  streak?: number;
+  shopUnits?: string[];
+  rewardSummary?: string;
   board: BuilderUnitPlacement[];
   bench: MyBoardBenchUnit[];
   looseComponents: string[];
@@ -391,4 +394,40 @@ export interface MyBoardAdviseResult {
   recommendedCompId: string | null;
   modelUsed: string;
   providerUsed: string;
+}
+
+export interface RewardWeightsConfig {
+  combatScale: number;
+  econCompoundEarly: number;
+  econCompoundMid: number;
+  econCompoundLate: number;
+  winStreakProtect: number;
+  lossStreakBreakPenalty: number;
+  hpValueHigh: number;
+  hpValueMid: number;
+  hpValueLow: number;
+  metaSynergyBonus: number;
+  itemHolderBonus: number;
+  benchLockPenalty: number;
+  bayesianPriorM: number;
+}
+
+export interface RewardWeightsProfile {
+  patchVersion: string;
+  source: 'prior' | 'meta_bayesian' | 'calibrated';
+  calibratedUnits: number;
+  decisionSamples: number;
+  updatedAt: number;
+  weights: RewardWeightsConfig;
+  unitPowerModifiers: Record<string, number>;
+}
+
+export interface RewardDecisionFeedbackRequest {
+  patchVersion?: string;
+  stage: LiveStageId;
+  streak: number;
+  actionType: string;
+  predictedEv: number;
+  followed: boolean;
+  features?: Record<string, unknown>;
 }

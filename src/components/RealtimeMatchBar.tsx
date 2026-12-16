@@ -26,10 +26,12 @@ interface RealtimeMatchBarProps {
   level: number;
   gold: number;
   hp: number;
+  streak?: number;
   onStageChange: (stage: LiveStageId) => void;
   onLevelChange: (level: number) => void;
   onGoldChange: (gold: number) => void;
   onHpChange: (hp: number) => void;
+  onStreakChange?: (streak: number) => void;
   heroAction: HeroActionSpec;
   rightControls?: React.ReactNode;
   extraBadges?: React.ReactNode;
@@ -66,10 +68,12 @@ export function RealtimeMatchBar({
   level,
   gold,
   hp,
+  streak,
   onStageChange,
   onLevelChange,
   onGoldChange,
   onHpChange,
+  onStreakChange,
   heroAction,
   rightControls,
   extraBadges,
@@ -283,21 +287,34 @@ export function RealtimeMatchBar({
             <button
               type="button"
               className="rt-step-btn"
-              onClick={() => onGoldChange(Math.max(0, gold - 10))}
+              onClick={() => onGoldChange(Math.max(0, gold - 2))}
               disabled={gold <= 0}
-              aria-label="Giảm 10 vàng"
+              aria-label="Giảm 2 vàng"
+              title="Giảm 2 vàng"
             >
               −
             </button>
-            <span className="rt-step-val mono">
-              <strong style={{ color: 'var(--accent)' }}>{gold}G</strong>
-            </span>
+            <label className="rt-step-val mono" title="Nhập trực tiếp số vàng hiện tại">
+              <input
+                type="number"
+                min={0}
+                max={120}
+                className="rt-gold-input mono"
+                value={gold}
+                onChange={(e) =>
+                  onGoldChange(Math.max(0, Math.min(120, Math.round(Number(e.target.value) || 0))))
+                }
+                aria-label="Số vàng hiện tại"
+              />
+              <span style={{ color: 'var(--accent)', fontWeight: 700 }}>G</span>
+            </label>
             <button
               type="button"
               className="rt-step-btn"
-              onClick={() => onGoldChange(Math.min(100, gold + 10))}
-              disabled={gold >= 100}
-              aria-label="Tăng 10 vàng"
+              onClick={() => onGoldChange(Math.min(120, gold + 2))}
+              disabled={gold >= 120}
+              aria-label="Tăng 2 vàng"
+              title="Tăng 2 vàng"
             >
               +
             </button>
@@ -331,6 +348,46 @@ export function RealtimeMatchBar({
               +
             </button>
           </div>
+
+          {typeof streak === 'number' && onStreakChange && (
+            <div
+              className={`rt-stepper ${
+                streak >= 2
+                  ? 'rt-stepper-win'
+                  : streak <= -2
+                    ? 'rt-stepper-danger'
+                    : ''
+              }`}
+              role="group"
+              aria-label="Chỉnh chuỗi thắng hoặc chuỗi thua"
+              title="Chuỗi hiện tại (dương = chuỗi thắng, âm = chuỗi thua, 0 = đều)"
+            >
+              <button
+                type="button"
+                className="rt-step-btn"
+                onClick={() => onStreakChange(Math.max(-5, streak - 1))}
+                disabled={streak <= -5}
+                aria-label="Giảm chuỗi (chuỗi thua)"
+              >
+                −
+              </button>
+              <span className="rt-step-val mono">
+                <span className="rt-step-lbl">
+                  {streak > 0 ? 'Thắng' : streak < 0 ? 'Thua' : 'Chuỗi'}
+                </span>
+                <strong>{streak > 0 ? `+${streak}` : streak}</strong>
+              </span>
+              <button
+                type="button"
+                className="rt-step-btn"
+                onClick={() => onStreakChange(Math.min(5, streak + 1))}
+                disabled={streak >= 5}
+                aria-label="Tăng chuỗi (chuỗi thắng)"
+              >
+                +
+              </button>
+            </div>
+          )}
 
           {extraBadges}
         </div>

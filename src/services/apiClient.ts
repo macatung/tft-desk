@@ -23,6 +23,8 @@ import type {
   PracticeSnapshotFocus,
   PracticeSnapshotResult,
   QuotaStatus,
+  RewardDecisionFeedbackRequest,
+  RewardWeightsProfile,
   RiotPlatformRegion,
   SavedBuildRecord,
   SingleMatchAuditResult,
@@ -323,6 +325,20 @@ export function adviseMyBoardApi(
   payload: MyBoardAdviseRequest
 ): Promise<MyBoardAdviseResult & { quota: QuotaStatus }> {
   return apiFetch<MyBoardAdviseResult & { quota: QuotaStatus }>('/api/my-board/advise', plan, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchRewardWeights(plan: PlanMode): Promise<RewardWeightsProfile> {
+  return apiFetch<RewardWeightsProfile>('/api/reward/weights', plan);
+}
+
+export function sendRewardFeedback(
+  plan: PlanMode,
+  payload: RewardDecisionFeedbackRequest
+): Promise<{ ok: boolean; id: string; patchVersion: string }> {
+  return apiFetch('/api/reward/feedback', plan, {
     method: 'POST',
     body: JSON.stringify(payload),
   });

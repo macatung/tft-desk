@@ -16,15 +16,25 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Store,
   Trash2,
   TrendingUp,
   UserPlus,
 } from 'lucide-react';
-import { adviseMyBoardApi, normalizeClientKey, resolveChampionAsset } from '../services/apiClient';
+import {
+  adviseMyBoardApi,
+  normalizeClientKey,
+  resolveChampionAsset,
+  sendRewardFeedback,
+} from '../services/apiClient';
 import { buildCompanionFromBuilder, openMiniCompanion } from '../services/companionPip';
 import { captureVideoFrameJpeg } from '../services/geminiLiveClient';
 import { BASE_COMPONENTS } from '../services/liveMatchMath';
 import { analyzeMyCurrentBoard } from '../services/myBoardSolver';
+import {
+  evaluateShopAndBoardRewards,
+  type RewardActionCandidate,
+} from '../services/rewardEngine';
 import type {
   BuilderUnitPlacement,
   CatalogPayload,
@@ -35,6 +45,7 @@ import type {
   OwnedMetaItem,
   PlanMode,
   QuotaStatus,
+  RewardWeightsProfile,
 } from '../types/api';
 import { AdBannerSlot } from './AdBannerSlot';
 import { ChampionAvatar, costBorderClass } from './ChampionAvatar';
@@ -48,6 +59,7 @@ interface MyBoardViewProps {
   comps: OwnedMetaComp[];
   items: OwnedMetaItem[];
   quota: QuotaStatus | null;
+  rewardWeights: RewardWeightsProfile | null;
   onQuotaUpdate: (q: QuotaStatus) => void;
   onPinToLiveCoach: (comp: OwnedMetaComp) => void;
   onSelectChampion: (name: string) => void;
@@ -55,7 +67,7 @@ interface MyBoardViewProps {
   onGoPricing: () => void;
 }
 
-type LeftTrayTab = 'loose' | 'roster';
+type LeftTrayTab = 'loose' | 'roster' | 'shop';
 type RightCoachTab = 'actions' | 'paths' | 'ai';
 
 const STORAGE_KEY = 'tactician-desk-myboard-v2';
@@ -76,9 +88,11 @@ interface PersistedBoardState {
   level: number;
   gold: number;
   hp: number;
+  streak: number;
   board: BuilderUnitPlacement[];
   bench: MyBoardBenchUnit[];
   looseComponents: string[];
+  shopUnits: string[];
 }
 
 function loadPersistedBoard(): PersistedBoardState | null {
@@ -94,9 +108,11 @@ function loadPersistedBoard(): PersistedBoardState | null {
       level: typeof parsed.level === 'number' ? parsed.level : 4,
       gold: typeof parsed.gold === 'number' ? parsed.gold : 10,
       hp: typeof parsed.hp === 'number' ? parsed.hp : 100,
+      streak: typeof parsed.streak === 'number' ? parsed.streak : 0,
       board: parsed.board,
       bench: parsed.bench,
       looseComponents: Array.isArray(parsed.looseComponents) ? parsed.looseComponents : [],
+      shopUnits: Array.isArray(parsed.shopUnits) ? parsed.shopUnits.slice(0, 5) : [],
     };
   } catch {
     return null;
@@ -128,6 +144,7 @@ export function MyBoardView({
   comps,
   items,
   quota,
+  rewardWeights,
   onQuotaUpdate,
   onPinToLiveCoach,
   onSelectChampion,
@@ -140,10 +157,12 @@ export function MyBoardView({
   const [level, setLevel] = useState<number>(initial?.level ?? 4);
   const [gold, setGold] = useState<number>(initial?.gold ?? 10);
   const [hp, setHp] = useState<number>(initial?.hp ?? 100);
+  const [streak, setStreak] = useState<number>(initial?.streak ?? 0);
 
   const [board, setBoard] = useState<BuilderUnitPlacement[]>(initial?.board ?? []);
   const [bench, setBench] = useState<MyBoardBenchUnit[]>(initial?.bench ?? []);
   const [looseComponents, setLooseComponents] = useState<string[]>(initial?.looseComponents ?? []);
+  const [shopUnits, setShopUnits] = useState<string[]>(initial?.shopUnits ?? []);
 
   const [leftTrayTab, setLeftTrayTab] = useState<LeftTrayTab>(
     (initial?.board?.length ?? 0) === 0 ? 'roster' : 'loose'
@@ -180,15 +199,17 @@ export function MyBoardView({
         level,
         gold,
         hp,
+        streak,
         board,
         bench,
         looseComponents,
+        shopUnits,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [stage, level, gold, hp, board, bench, looseComponents]);
+  }, [stage, level, gold, hp, streak, board, bench, looseComponents, shopUnits]);
 
   useEffect(() => {
     return () => {
@@ -213,6 +234,40 @@ export function MyBoardView({
         items,
       }),
     [board, bench, looseComponents, level, gold, hp, stage, catalog, comps, items]
+  );
+
+  const rewardReport = useMemo(
+    () =>
+      evaluateShopAndBoardRewards({
+        stage,
+        level,
+        gold,
+        hp,
+        streak,
+        board,
+        bench,
+        looseComponents,
+        shopUnits,
+        catalog,
+        comps,
+        items,
+        weightsProfile: rewardWeights,
+      }),
+    [
+      stage,
+      level,
+      gold,
+      hp,
+      streak,
+      board,
+      bench,
+      looseComponents,
+      shopUnits,
+      catalog,
+      comps,
+      items,
+      rewardWeights,
+    ]
   );
 
   const cellMap = useMemo(() => {
@@ -303,13 +358,207 @@ export function MyBoardView({
     [looseComponents, onNotify]
   );
 
+  const handleAddToShop = (champName: string, copies = 1) => {
+    setShopUnits((prev) => {
+      if (copies >= 3) {
+        const remainingSlots = Math.max(0, 5 - 3);
+        return [...prev.slice(0, remainingSlots), champName, champName, champName].slice(0, 5);
+      }
+      if (prev.length >= 5) {
+        onNotify('Cửa hàng đã đủ 5 ô (bấm vào thẻ trong Shop để xóa bớt).');
+        return prev;
+      }
+      return [...prev, champName];
+    });
+    setRightTab('actions');
+  };
+
+  const handleExecuteRewardAction = useCallback(
+    (action: RewardActionCandidate) => {
+      // Record lightweight calibration telemetry in background (0 AI quota!)
+      void sendRewardFeedback(plan, {
+        patchVersion: rewardReport.patchVersion,
+        stage,
+        streak,
+        actionType: action.actionType,
+        predictedEv: action.totalEv,
+        followed: true,
+        features: {
+          ...action.breakdown,
+          goldBefore: gold,
+          goldAfter: action.goldAfter,
+          hp,
+          level,
+        },
+      }).catch(() => {});
+
+      if (action.actionType === 'HOLD') {
+        setShopUnits([]);
+        onNotify(`Đã chốt BỎ QUA — giữ nguyên ${gold}G & mốc lợi tức.`);
+        return;
+      }
+
+      if (action.actionType === 'PUSH_LEVEL') {
+        setLevel((lv) => Math.min(10, lv + 1));
+        setGold(action.goldAfter);
+        if (bench.length > 0) {
+          const strongest = [...bench].sort((a, b) => b.stars - a.stars || b.cost - a.cost)[0];
+          if (strongest) {
+            const asset = resolveChampionAsset(catalog, strongest.apiName || strongest.unitName);
+            const pos = findNextFreeHex(board, isFrontlineTraits(asset?.traits ?? []));
+            if (pos) {
+              setBench((prev) => prev.filter((x) => x.id !== strongest.id));
+              setBoard((prev) => [
+                ...prev,
+                {
+                  unitName: strongest.unitName,
+                  apiName: strongest.apiName,
+                  cost: strongest.cost,
+                  row: pos.row,
+                  col: pos.col,
+                  stars: strongest.stars,
+                  items: [],
+                },
+              ]);
+            }
+          }
+        }
+        onNotify(`Đã đẩy lên Lv${Math.min(10, level + 1)} (-4G) và đưa tướng mạnh nhất lên sân!`);
+        return;
+      }
+
+      const champ = action.targetChampion;
+      if (!champ) return;
+      const copiesToBuy = action.copiesToBuy ?? 1;
+      const champKey = normalizeClientKey(champ.name);
+
+      // Remove bought copies from Shop
+      setShopUnits((prev) => {
+        const next = [...prev];
+        let removed = 0;
+        for (let i = next.length - 1; i >= 0 && removed < copiesToBuy; i--) {
+          if (normalizeClientKey(next[i]) === champKey) {
+            next.splice(i, 1);
+            removed++;
+          }
+        }
+        return next;
+      });
+
+      setGold(action.goldAfter);
+
+      if (action.actionType === 'BUY_PAIR') {
+        const added: MyBoardBenchUnit[] = Array.from({ length: copiesToBuy }).map(() => ({
+          id: crypto.randomUUID(),
+          unitName: champ.name,
+          apiName: champ.id,
+          cost: champ.cost,
+          stars: 1,
+        }));
+        setBench((prev) => [...prev, ...added].slice(0, 9));
+        onNotify(`Đã mua ${copiesToBuy}× ${champ.name} cất lên Hàng chờ (còn ${action.goldAfter}G).`);
+        return;
+      }
+
+      // BUY_SHOP_2STAR or BUY_2STAR_SELL_BENCH
+      const sellIds = new Set((action.sellBenchUnits ?? []).map((b) => b.id));
+      const existingBoardMatch = board.find(
+        (u) => normalizeClientKey(u.unitName) === champKey && u.stars === 1
+      );
+      let fusedFromBenchNeeded = Math.max(0, 3 - copiesToBuy - (existingBoardMatch ? 1 : 0));
+
+      setBench((prev) => {
+        const next: MyBoardBenchUnit[] = [];
+        for (const b of prev) {
+          if (sellIds.has(b.id)) continue;
+          if (fusedFromBenchNeeded > 0 && normalizeClientKey(b.unitName) === champKey && b.stars === 1) {
+            fusedFromBenchNeeded--;
+            continue;
+          }
+          next.push(b);
+        }
+        if (action.replaceBoardUnit && next.length < 9) {
+          next.push({
+            id: crypto.randomUUID(),
+            unitName: action.replaceBoardUnit.unitName,
+            apiName: action.replaceBoardUnit.apiName,
+            cost: action.replaceBoardUnit.cost,
+            stars: action.replaceBoardUnit.stars,
+          });
+        }
+        return next;
+      });
+
+      if (existingBoardMatch) {
+        setBoard((prev) =>
+          prev.map((u) =>
+            u.row === existingBoardMatch.row && u.col === existingBoardMatch.col
+              ? { ...u, stars: 2 }
+              : u
+          )
+        );
+      } else if (action.replaceBoardUnit) {
+        const rep = action.replaceBoardUnit;
+        setBoard((prev) =>
+          prev.map((u) =>
+            u.row === rep.row && u.col === rep.col
+              ? {
+                  unitName: champ.name,
+                  apiName: champ.id,
+                  cost: champ.cost,
+                  row: isFrontlineTraits(champ.traits ?? []) ? 0 : 3,
+                  col: u.col,
+                  stars: 2,
+                  items: [...rep.items],
+                }
+              : u
+          )
+        );
+      } else {
+        const pos = findNextFreeHex(board, isFrontlineTraits(champ.traits ?? []));
+        if (pos) {
+          setBoard((prev) => [
+            ...prev,
+            {
+              unitName: champ.name,
+              apiName: champ.id,
+              cost: champ.cost,
+              row: pos.row,
+              col: pos.col,
+              stars: 2,
+              items: [],
+            },
+          ]);
+        }
+      }
+
+      onNotify(`Đã thực thi: ${action.title} (còn ${action.goldAfter}G)!`);
+    },
+    [plan, rewardReport.patchVersion, stage, streak, gold, hp, level, bench, board, catalog, onNotify]
+  );
+
   // Single Hero Action Callout — 1 glance tells you the #1 strongest upgrade for YOUR exact board!
   const heroAction = useMemo<HeroActionSpec>(() => {
+    if (shopUnits.length > 0 && rewardReport.candidates.length > 1) {
+      const best = rewardReport.bestAction;
+      const isBuyOrLevel = best.actionType !== 'HOLD' && best.totalEv > 0;
+      return {
+        urgency: isBuyOrLevel ? 'calm' : streak <= -2 ? 'critical' : 'warning',
+        badge: isBuyOrLevel
+          ? `REWARD +${best.totalEv.toFixed(1)}G EV`
+          : 'REWARD: BỎ QUA',
+        headline: best.title,
+        subtext: `${best.subtitle} · Tỉ lệ thắng vòng: ${best.winProbBefore}% → ${best.winProbAfter}%`,
+        ctaLabel: isBuyOrLevel ? 'Thực thi 1 chạm' : 'Bỏ qua & Xóa Shop',
+        onCtaClick: () => handleExecuteRewardAction(best),
+      };
+    }
+
     if (board.length === 0 && bench.length === 0 && looseComponents.length === 0) {
       return {
         urgency: 'normal',
         badge: 'BÀN TRỐNG',
-        headline: 'Bấm chọn tướng bạn đang có ở bên dưới (hoặc chuyển sang tab Mảnh đồ rời)',
+        headline: 'Bấm chọn tướng bạn đang có ở bên dưới (hoặc thử tab Shop & Reward)',
         subtext: `Vòng ${stage} · Lv${level} · ${gold}G · ${hp} HP`,
       };
     }
@@ -371,6 +620,10 @@ export function MyBoardView({
       subtext: bestPlus ? `Tướng +1 mạnh nhất tiếp theo: ${bestPlus.champion.name}` : undefined,
     };
   }, [
+    shopUnits.length,
+    rewardReport,
+    streak,
+    handleExecuteRewardAction,
     board.length,
     bench.length,
     looseComponents.length,
@@ -524,9 +777,11 @@ export function MyBoardView({
     setLevel(4);
     setGold(10);
     setHp(100);
+    setStreak(0);
     setBoard([]);
     setBench([]);
     setLooseComponents([]);
+    setShopUnits([]);
     setSelectedCell(null);
     setAiResult(null);
     setCapturedBoardImg(null);
@@ -626,6 +881,9 @@ export function MyBoardView({
         level,
         gold,
         hp,
+        streak,
+        shopUnits: shopUnits.length > 0 ? shopUnits : undefined,
+        rewardSummary: shopUnits.length > 0 ? rewardReport.compactSummary : undefined,
         board,
         bench,
         looseComponents,
@@ -662,10 +920,12 @@ export function MyBoardView({
         level={level}
         gold={gold}
         hp={hp}
+        streak={streak}
         onStageChange={setStage}
         onLevelChange={setLevel}
         onGoldChange={setGold}
         onHpChange={setHp}
+        onStreakChange={setStreak}
         heroAction={heroAction}
         extraBadges={
           <span className="score-pill mono" title="Điểm sức mạnh bàn hiện tại và tổng vàng trên sân">
@@ -970,6 +1230,20 @@ export function MyBoardView({
                   <UserPlus size={13} aria-hidden="true" />
                   <span>Thêm tướng Set 19</span>
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="myboard-tray-shop"
+                  className="cockpit-tab"
+                  aria-selected={leftTrayTab === 'shop'}
+                  onClick={() => setLeftTrayTab('shop')}
+                >
+                  <Store size={13} aria-hidden="true" />
+                  <span>Shop &amp; Reward</span>
+                  {shopUnits.length > 0 && (
+                    <span className="cockpit-badge mono">{shopUnits.length}/5</span>
+                  )}
+                </button>
               </div>
 
               <div
@@ -1089,6 +1363,120 @@ export function MyBoardView({
                   })}
                 </div>
               </div>
+
+              {/* TAB 3: 5-Slot Shop Input for 0ms Reward Engine */}
+              <div
+                role="tabpanel"
+                aria-labelledby="myboard-tray-shop"
+                hidden={leftTrayTab !== 'shop'}
+                className="myboard-tray-body"
+              >
+                <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
+                  <span className="meta-subhead">
+                    Cửa hàng hiện tại ({shopUnits.length}/5 · bấm tướng để thêm hoặc bấm ×3 lên 2★)
+                  </span>
+                  {shopUnits.length > 0 && (
+                    <button
+                      type="button"
+                      className="table-link-btn panel-meta"
+                      onClick={() => setShopUnits([])}
+                    >
+                      Xóa Shop
+                    </button>
+                  )}
+                </div>
+
+                <div className="shop-slots-row">
+                  {Array.from({ length: 5 }).map((_, idx) => {
+                    const unitName = shopUnits[idx];
+                    const asset = unitName ? resolveChampionAsset(catalog, unitName) : null;
+                    return unitName ? (
+                      <button
+                        key={`shop-${idx}`}
+                        type="button"
+                        className={`shop-slot occupied ${costBorderClass(asset?.cost ?? 1)}`}
+                        onClick={() =>
+                          setShopUnits((prev) => prev.filter((__, i) => i !== idx))
+                        }
+                        title={`Bấm bỏ ${unitName} khỏi Shop`}
+                      >
+                        <ChampionAvatar
+                          catalog={catalog}
+                          name={unitName}
+                          apiName={asset?.id}
+                          cost={asset?.cost ?? 1}
+                          size="xs"
+                          showName
+                        />
+                        <span className="shop-slot-cost mono">{asset?.cost ?? 1}G ×</span>
+                      </button>
+                    ) : (
+                      <div key={`shop-empty-${idx}`} className="shop-slot empty mono">
+                        Shop {idx + 1}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="toolbar-group" style={{ justifyContent: 'space-between', margin: '7px 0 6px' }}>
+                  <div className="meta-search-box" style={{ minWidth: '150px', flex: 1 }}>
+                    <Search size={12} className="meta-search-icon" aria-hidden="true" />
+                    <input
+                      className="field-input meta-search-input"
+                      value={champSearch}
+                      onChange={(e) => setChampSearch(e.target.value)}
+                      placeholder="Tìm tướng đang ra trong Shop..."
+                      aria-label="Tìm tướng đang ra trong cửa hàng"
+                    />
+                  </div>
+                  <div className="cost-filter-group">
+                    {[0, 1, 2, 3, 4, 5].map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        className={`cost-filter-btn ${costFilter === c ? 'active' : ''}`}
+                        onClick={() => setCostFilter(c)}
+                      >
+                        {c === 0 ? 'All' : `${c}G`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="builder-roster-grid" style={{ maxHeight: '150px', padding: 0 }}>
+                  {filteredChampions.map((champ) => (
+                    <div key={`shop-pick-${champ.id}`} className="shop-picker-wrap">
+                      <button
+                        type="button"
+                        className="roster-champ-tile"
+                        style={{ width: '100%' }}
+                        onClick={() => handleAddToShop(champ.name, 1)}
+                        title={`Thêm 1× ${champ.name} (${champ.cost}G) vào Shop`}
+                      >
+                        <div className={`champ-avatar-frame avatar-sm ${costBorderClass(champ.cost)}`}>
+                          <img
+                            src={champ.iconUrl}
+                            alt={champ.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="champ-avatar-img"
+                          />
+                        </div>
+                        <span className="roster-champ-name">{champ.name}</span>
+                        <span className="roster-champ-cost mono">{champ.cost}G</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="shop-triple-btn mono"
+                        onClick={() => handleAddToShop(champ.name, 3)}
+                        title={`Đặt nhanh 3× ${champ.name} trong Shop để chấm điểm Reward lên 2★`}
+                      >
+                        ×3
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </section>
@@ -1137,19 +1525,123 @@ export function MyBoardView({
             </button>
           </div>
 
-          {/* RIGHT TAB 1: Instant 0ms Slam + Best +1 Spike Units (Zero Scroll!) */}
+          {/* RIGHT TAB 1: Instant 0ms Reward Decision + Slam + Best +1 Spike Units */}
           <div
             role="tabpanel"
             aria-labelledby="myboard-tab-actions"
             hidden={rightTab !== 'actions'}
             className="cockpit-panel-body"
           >
-            {board.length === 0 && bench.length === 0 && looseComponents.length === 0 ? (
+            {/* 0ms Patch-Adaptive Reward Engine Verdict Card (lights up whenever Shop has units!) */}
+            {shopUnits.length > 0 && (
+              <div
+                className={`reward-card ${
+                  rewardReport.bestAction.actionType === 'HOLD' ? 'verdict-hold' : 'verdict-buy'
+                }`}
+              >
+                <div className="reward-card-head">
+                  <div className="toolbar-group" style={{ gap: '6px' }}>
+                    <span
+                      className={`reward-ev-pill mono ${
+                        rewardReport.bestAction.totalEv > 0 ? 'pos' : 'neg'
+                      }`}
+                    >
+                      {rewardReport.bestAction.actionType === 'HOLD'
+                        ? 'BỎ QUA · 0.0G'
+                        : `MUA · +${rewardReport.bestAction.totalEv.toFixed(1)}G EV`}
+                    </span>
+                    <strong style={{ fontSize: '12.5px' }}>{rewardReport.bestAction.title}</strong>
+                  </div>
+                  <span
+                    className="panel-meta mono"
+                    title="Trọng số Patch tự hiệu chỉnh bằng Bayesian Shrinkage từ D1"
+                  >
+                    Patch {rewardReport.patchVersion} · {rewardReport.calibratedUnits} tướng
+                  </span>
+                </div>
+
+                <div className="panel-meta" style={{ fontSize: '12px' }}>
+                  {rewardReport.bestAction.subtitle} · Tỉ lệ thắng vòng:{' '}
+                  <strong className="mono">
+                    {rewardReport.bestAction.winProbBefore}% → {rewardReport.bestAction.winProbAfter}%
+                  </strong>
+                </div>
+
+                {/* Transparent 5-Component EV Breakdown */}
+                {(() => {
+                  const activeToBreak =
+                    rewardReport.bestAction.actionType === 'HOLD' && rewardReport.candidates[1]
+                      ? rewardReport.candidates[1]
+                      : rewardReport.bestAction;
+                  const b = activeToBreak.breakdown;
+                  const chips: Array<{ lbl: string; val: number }> = [
+                    { lbl: 'Sức mạnh', val: b.combatEv },
+                    { lbl: 'Lãi/Vốn', val: b.econEv },
+                    { lbl: 'Chuỗi', val: b.streakEv },
+                    { lbl: 'Máu', val: b.hpEv },
+                    { lbl: 'Cầm đồ', val: b.flexEv },
+                  ];
+                  return (
+                    <div className="reward-breakdown-row">
+                      {chips.map((ch) => (
+                        <span
+                          key={ch.lbl}
+                          className={`reward-metric-chip mono ${
+                            ch.val > 0.05 ? 'pos' : ch.val < -0.05 ? 'neg' : ''
+                          }`}
+                        >
+                          {ch.lbl}: {ch.val >= 0 ? `+${ch.val.toFixed(1)}` : ch.val.toFixed(1)}G
+                        </span>
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                {/* Candidate Comparison List + 1-Click Execute */}
+                <div className="reward-options-list">
+                  {rewardReport.candidates.slice(0, 3).map((cand, idx) => (
+                    <div
+                      key={cand.id}
+                      className={`reward-option-row ${idx === 0 ? 'is-best' : ''}`}
+                    >
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="pivot-comp-name" style={{ fontSize: '12px' }}>
+                          <span
+                            className={`mono ${
+                              cand.totalEv > 0
+                                ? 'text-success'
+                                : cand.totalEv < 0
+                                  ? 'text-danger'
+                                  : ''
+                            }`}
+                          >
+                            {cand.totalEv >= 0 ? `+${cand.totalEv.toFixed(1)}G` : `${cand.totalEv.toFixed(1)}G`}
+                          </span>{' '}
+                          <span>{cand.title}</span>
+                        </div>
+                        <div className="panel-meta">
+                          {cand.notes[0] || cand.subtitle}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${idx === 0 && cand.totalEv > 0 ? 'btn-primary' : ''}`}
+                        onClick={() => handleExecuteRewardAction(cand)}
+                      >
+                        {cand.actionType === 'HOLD' ? 'Bỏ qua' : 'Chọn'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {board.length === 0 && bench.length === 0 && looseComponents.length === 0 && shopUnits.length === 0 ? (
               <div className="cockpit-empty-state">
                 <Layers size={28} style={{ color: 'var(--accent)', opacity: 0.7 }} aria-hidden="true" />
                 <strong>Bàn cờ của bạn hiện đang trống</strong>
                 <p className="panel-meta" style={{ maxWidth: '380px', margin: 0, lineHeight: 1.55 }}>
-                  Bấm chọn tướng bạn đang có trong khung <strong>Thêm tướng Set 19</strong> hoặc mảnh đồ rời bên trái. Ngay khi bạn thêm tướng/đồ thật của ván đấu, hệ thống sẽ tự gợi ý <strong>đồ Slam 1 chạm</strong>, <strong>tướng +1 mạnh nhất</strong> và <strong>lộ trình nâng bài</strong>.
+                  Bấm chọn tướng bạn đang có trong khung <strong>Thêm tướng Set 19</strong>, nhập mảnh đồ rời, hoặc mở tab <strong>Shop &amp; Reward</strong> (bấm <code>×3</code>) để hệ thống tính toán EV mua 2★ vs giữ lợi tức &amp; chuỗi tức thì!
                 </p>
               </div>
             ) : (

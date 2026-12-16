@@ -699,11 +699,23 @@ TUYỆT ĐỐI KHÔNG bịa tỉ lệ thắng Lõi Công Nghệ.
 
 ${metaContext}`;
 
+  const streakLabel =
+    typeof req.streak === 'number'
+      ? req.streak > 0
+        ? `Chuỗi thắng +${req.streak}`
+        : req.streak < 0
+          ? `Chuỗi thua ${req.streak}`
+          : 'Thắng-thua xen kẽ (0)'
+      : 'Chưa khai báo';
+  const shopDesc =
+    req.shopUnits && req.shopUnits.length > 0 ? req.shopUnits.join(', ') : 'Chưa nhập Shop';
+
   const userPrompt = `TRẠNG THÁI BÀN CỜ HIỆN TẠI CỦA TÔI:
-- Vòng: ${req.stage} | Cấp: Lv${req.level} | Vàng: ${req.gold}G | Máu: ${req.hp} HP
+- Vòng: ${req.stage} | Cấp: Lv${req.level} | Vàng: ${req.gold}G | Máu: ${req.hp} HP | Chuỗi: ${streakLabel}
 - Trên sân (${req.board.length} tướng): ${boardDesc}
 - Hàng chờ (${req.bench.length} tướng): ${benchDesc}
-- Mảnh đồ rời: ${looseDesc}${req.note ? `\n- Câu hỏi thêm: ${req.note}` : ''}`;
+- Cửa hàng (Shop): ${shopDesc}
+- Mảnh đồ rời: ${looseDesc}${req.rewardSummary ? `\n- Kết quả hàm toán Reward Engine (0ms): ${req.rewardSummary}` : ''}${req.note ? `\n- Câu hỏi thêm: ${req.note}` : ''}`;
 
   // Support optional session BYOK DeepSeek key cleanly too
   const sessionKey = (req.sessionApiKey || '').trim();
@@ -820,7 +832,11 @@ ${metaContext}`;
         ? `Đang dư **${req.gold}G** — giữ trên 50G mua kinh nghiệm đẩy cấp hoặc Slow Roll đúng mốc ${bestComp?.playstyle || 'Fast 8'}.`
         : `Giữ lợi tức chạm mốc 30G–50G ở vòng **${req.stage}** trước khi xả mạnh tại 4-2.`;
 
-  const md = `- **1. Nâng cấp & Thay tướng:** Bàn hiện tại (${req.board.length}/${req.level} tướng)${capNote} gần nhất với **[${bestComp?.tier || 'S'}] ${bestComp?.nameVi || 'Khung Meta'}** (${bestComp?.playstyle || 'Fast 8'}). Ưu tiên tìm thêm **${missingCore.join(', ') || 'tướng 4–5 tiền 2★'}**${req.bench.length > 0 ? ` và kiểm tra ghép 2★ từ hàng chờ (${req.bench.slice(0, 3).map((b) => b.unitName).join(', ')})` : ''}.
+  const md = `- **1. Nâng cấp & Thay tướng:** ${
+    req.rewardSummary
+      ? `${req.rewardSummary}. `
+      : ''
+  }Bàn hiện tại (${req.board.length}/${req.level} tướng)${capNote} gần nhất với **[${bestComp?.tier || 'S'}] ${bestComp?.nameVi || 'Khung Meta'}** (${bestComp?.playstyle || 'Fast 8'}). Ưu tiên tìm thêm **${missingCore.join(', ') || 'tướng 4–5 tiền 2★'}**${req.bench.length > 0 ? ` và kiểm tra ghép 2★ từ hàng chờ (${req.bench.slice(0, 3).map((b) => b.unitName).join(', ')})` : ''}.
 - **2. Ghép đồ & Lắp lên sân:** ${
     slam
       ? `Ghép ngay **${slam.nameVi}** (\`${slam.recipe.join(' + ')}\`, Avg ${slam.avgPlace}) lắp cho **${slamHolder?.unitName || (isTankSlam ? 'Tank tuyến đầu' : 'Carry chính')}** để giữ máu.`
