@@ -106,7 +106,7 @@ export function MatchCoachView({
   onSelectChampion,
   onGoPricing,
 }: MatchCoachViewProps) {
-  const [riotId, setRiotId] = useState('TacticianVN#VN2');
+  const [riotId, setRiotId] = useState('');
   const [region, setRegion] = useState<RiotPlatformRegion>('vn2');
 
   const tiltSignal = useMemo(() => {

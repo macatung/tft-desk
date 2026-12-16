@@ -4315,6 +4315,20 @@ dialog::backdrop {
   padding: 7px 9px;
 }
 
+.cockpit-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  min-height: 280px;
+  padding: 24px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.015);
+}
+
 @media (max-width: 980px) {
   .cockpit-grid,
   .myboard-grid,

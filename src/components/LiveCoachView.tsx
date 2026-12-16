@@ -151,21 +151,21 @@ export function LiveCoachView({
   const [pendingScreenShareAfterConfirm, setPendingScreenShareAfterConfirm] = useState(false);
   const practiceDialogRef = useRef<HTMLDialogElement | null>(null);
 
-  // Match telemetry & Lobby Scout / Counter Positioning state
-  const [level, setLevel] = useState<number>(6);
-  const [gold, setGold] = useState<number>(40);
-  const [hp, setHp] = useState<number>(72);
+  // Match telemetry & Lobby Scout / Counter Positioning state (clean match start at 2-1!)
+  const [level, setLevel] = useState<number>(4);
+  const [gold, setGold] = useState<number>(10);
+  const [hp, setHp] = useState<number>(100);
   const [counterPreset, setCounterPreset] = useState<CounterPositionPreset>('default');
   const [contestedCompIds, setContestedCompIds] = useState<string[]>([]);
   const [ownedUnitFilter, setOwnedUnitFilter] = useState<string[]>([]);
   const [unitQuickQuery, setUnitQuickQuery] = useState('');
 
   // Roll Odds Calculator state (auto-syncs Level & Gold from RealtimeMatchBar)
-  const [rollLevel, setRollLevel] = useState<number>(8);
+  const [rollLevel, setRollLevel] = useState<number>(5);
   const [rollCost, setRollCost] = useState<number>(4);
-  const [rollGold, setRollGold] = useState<number>(40);
-  const [rollOwned, setRollOwned] = useState<number>(1);
-  const [rollContested, setRollContested] = useState<number>(2);
+  const [rollGold, setRollGold] = useState<number>(10);
+  const [rollOwned, setRollOwned] = useState<number>(0);
+  const [rollContested, setRollContested] = useState<number>(0);
 
   // Quick Voice / Text Reference state
   const [quickInput, setQuickInput] = useState('');
@@ -230,11 +230,8 @@ export function LiveCoachView({
   }, []);
 
   const activeComp = useMemo(() => {
-    if (activeCompId) {
-      const found = comps.find((c) => c.id === activeCompId);
-      if (found) return found;
-    }
-    return comps[0] ?? null;
+    if (!activeCompId) return null;
+    return comps.find((c) => c.id === activeCompId) ?? null;
   }, [comps, activeCompId]);
 
   const { craftableSlams, topPivots, uncontestedPivots } = useMemo(
@@ -337,6 +334,15 @@ export function LiveCoachView({
       };
     }
 
+    if (selectedComponents.length === 0 && !activeComp) {
+      return {
+        urgency: 'normal',
+        badge: `VÒNG ${stage}`,
+        headline: 'Chưa có dữ liệu trận — bấm mảnh đồ bạn vừa nhặt bên trái hoặc ghim 1 bài Meta',
+        subtext: stageAdvice.headline,
+      };
+    }
+
     const bestSlam = craftableSlams[0];
     return {
       urgency: stageAdvice.urgency,
@@ -346,7 +352,19 @@ export function LiveCoachView({
         ? `Ghép ngay: ${bestSlam.nameVi} (Avg ${bestSlam.avgPlace.toFixed(2)})`
         : stageAdvice.headline,
     };
-  }, [isActiveCompContested, bestUncontestedPivot, hp, gold, stage, stageAdvice, craftableSlams, onSelectCompId, onNotify]);
+  }, [
+    isActiveCompContested,
+    bestUncontestedPivot,
+    hp,
+    gold,
+    stage,
+    stageAdvice,
+    craftableSlams,
+    selectedComponents.length,
+    activeComp,
+    onSelectCompId,
+    onNotify,
+  ]);
 
   const toggleComponent = (compName: string) => {
     const count = selectedComponents.filter((c) => c === compName).length;
@@ -815,6 +833,7 @@ export function LiveCoachView({
   };
 
   const handleResetMatch = () => {
+    onSelectCompId('');
     onStageChange('2-1');
     handleLevelChange(4);
     handleGoldChange(10);
@@ -827,7 +846,7 @@ export function LiveCoachView({
     setStagedSnapshots([]);
     setLogs([]);
     setSnapAnalysis(null);
-    onNotify('Đã đặt lại cho ván đấu mới (Vòng 2-1).');
+    onNotify('Đã đặt lại bàn trống cho ván đấu mới (Vòng 2-1).');
   };
 
   const handleQuickSubmit = (e: React.FormEvent) => {
@@ -1363,7 +1382,7 @@ export function LiveCoachView({
         <section className="panel-card cockpit-panel" aria-label="Bàn cờ thực chiến và trợ lý AI">
           {/* Sleek Pinned Comp + Sub-tab Header on ONE compact line */}
           <div className="cockpit-right-header">
-            {activeComp && (
+            {activeComp ? (
               <div className="toolbar-group" style={{ gap: '8px', minWidth: 0 }}>
                 <span className={`tier-badge tier-${activeComp.tier.toLowerCase()}`}>
                   {activeComp.tier}
@@ -1374,6 +1393,13 @@ export function LiveCoachView({
                     {activeComp.playstyle} · Avg {activeComp.avgPlace.toFixed(2)} · Top4{' '}
                     {activeComp.top4Rate}%
                   </div>
+                </div>
+              </div>
+            ) : (
+              <div style={{ minWidth: 0 }}>
+                <div className="cockpit-comp-title">Chưa ghim đội hình</div>
+                <div className="panel-meta">
+                  Bấm chọn mảnh đồ hoặc bấm &quot;Ghim&quot; một bài ở cột trái
                 </div>
               </div>
             )}
@@ -1428,7 +1454,16 @@ export function LiveCoachView({
             hidden={rightTab !== 'board'}
             className="cockpit-panel-body"
           >
-            {activeComp && (
+            {!activeComp ? (
+              <div className="cockpit-empty-state">
+                <Crosshair size={28} style={{ color: 'var(--accent)', opacity: 0.7 }} aria-hidden="true" />
+                <strong>Bàn hướng dẫn đang trống</strong>
+                <p className="panel-meta" style={{ maxWidth: '420px', margin: 0, lineHeight: 1.55 }}>
+                  Bấm các <strong>mảnh đồ bạn vừa nhặt</strong> ở cột bên trái để lọc bài phù hợp, sau đó bấm{' '}
+                  <strong>&quot;Ghim&quot;</strong> một bài để hiện Checklist mua tướng, Đồ BiS và Bàn cờ xếp Counter 4×7.
+                </p>
+              </div>
+            ) : (
               <>
                 {/* 1-Line Compact Unit Checklist */}
                 <div>

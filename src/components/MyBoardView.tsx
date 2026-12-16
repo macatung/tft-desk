@@ -58,7 +58,7 @@ interface MyBoardViewProps {
 type LeftTrayTab = 'loose' | 'roster';
 type RightCoachTab = 'actions' | 'paths' | 'ai';
 
-const STORAGE_KEY = 'tactician-desk-myboard-v1';
+const STORAGE_KEY = 'tactician-desk-myboard-v2';
 
 const SHORT_COMPONENT_LABELS: Record<string, string> = {
   'Kiếm B.F.': 'Kiếm B.F.',
@@ -70,22 +70,6 @@ const SHORT_COMPONENT_LABELS: Record<string, string> = {
   'Đai Khổng Lồ': 'Đai Máu',
   'Găng Đấu Tập': 'Găng',
 };
-
-const STARTER_BOARD: BuilderUnitPlacement[] = [
-  { unitName: 'Galio', apiName: 'DA_Galio19', cost: 4, row: 0, col: 2, stars: 2, items: ['Giáp Máu Warmog'] },
-  { unitName: 'Thresh', apiName: 'DA_Thresh19', cost: 4, row: 0, col: 3, stars: 1, items: [] },
-  { unitName: "K'Sante", apiName: 'DA_KSante19', cost: 2, row: 0, col: 4, stars: 2, items: [] },
-  { unitName: 'Vladimir', apiName: 'DA_Vladimir19', cost: 3, row: 1, col: 3, stars: 2, items: [] },
-  { unitName: 'Samira', apiName: 'DA_Samira19', cost: 2, row: 3, col: 0, stars: 2, items: [] },
-  { unitName: 'Jhin', apiName: 'DA_Jhin19', cost: 4, row: 3, col: 6, stars: 1, items: ['Vô Cực Kiếm'] },
-];
-
-const STARTER_BENCH: MyBoardBenchUnit[] = [
-  { id: 'bench-jhin-1', unitName: 'Jhin', apiName: 'DA_Jhin19', cost: 4, stars: 1 },
-  { id: 'bench-nasus-1', unitName: 'Nasus', apiName: 'DA_Nasus19', cost: 3, stars: 1 },
-];
-
-const STARTER_LOOSE = ['Cung Gỗ', 'Găng Đấu Tập', 'Giáp Lưới', 'Áo Choàng Bạc'];
 
 interface PersistedBoardState {
   stage: LiveStageId;
@@ -99,15 +83,17 @@ interface PersistedBoardState {
 
 function loadPersistedBoard(): PersistedBoardState | null {
   try {
+    // Clear legacy v1 storage that may contain old starter mock units
+    window.localStorage.removeItem('tactician-desk-myboard-v1');
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedBoardState>;
     if (!Array.isArray(parsed.board) || !Array.isArray(parsed.bench)) return null;
     return {
-      stage: (parsed.stage as LiveStageId) || '3-2',
-      level: typeof parsed.level === 'number' ? parsed.level : 6,
-      gold: typeof parsed.gold === 'number' ? parsed.gold : 30,
-      hp: typeof parsed.hp === 'number' ? parsed.hp : 76,
+      stage: (parsed.stage as LiveStageId) || '2-1',
+      level: typeof parsed.level === 'number' ? parsed.level : 4,
+      gold: typeof parsed.gold === 'number' ? parsed.gold : 10,
+      hp: typeof parsed.hp === 'number' ? parsed.hp : 100,
       board: parsed.board,
       bench: parsed.bench,
       looseComponents: Array.isArray(parsed.looseComponents) ? parsed.looseComponents : [],
@@ -150,18 +136,18 @@ export function MyBoardView({
 }: MyBoardViewProps) {
   const initial = useMemo(() => loadPersistedBoard(), []);
 
-  const [stage, setStage] = useState<LiveStageId>(initial?.stage ?? '3-2');
-  const [level, setLevel] = useState<number>(initial?.level ?? 6);
-  const [gold, setGold] = useState<number>(initial?.gold ?? 30);
-  const [hp, setHp] = useState<number>(initial?.hp ?? 76);
+  const [stage, setStage] = useState<LiveStageId>(initial?.stage ?? '2-1');
+  const [level, setLevel] = useState<number>(initial?.level ?? 4);
+  const [gold, setGold] = useState<number>(initial?.gold ?? 10);
+  const [hp, setHp] = useState<number>(initial?.hp ?? 100);
 
-  const [board, setBoard] = useState<BuilderUnitPlacement[]>(initial?.board ?? STARTER_BOARD);
-  const [bench, setBench] = useState<MyBoardBenchUnit[]>(initial?.bench ?? STARTER_BENCH);
-  const [looseComponents, setLooseComponents] = useState<string[]>(
-    initial?.looseComponents ?? STARTER_LOOSE
+  const [board, setBoard] = useState<BuilderUnitPlacement[]>(initial?.board ?? []);
+  const [bench, setBench] = useState<MyBoardBenchUnit[]>(initial?.bench ?? []);
+  const [looseComponents, setLooseComponents] = useState<string[]>(initial?.looseComponents ?? []);
+
+  const [leftTrayTab, setLeftTrayTab] = useState<LeftTrayTab>(
+    (initial?.board?.length ?? 0) === 0 ? 'roster' : 'loose'
   );
-
-  const [leftTrayTab, setLeftTrayTab] = useState<LeftTrayTab>('loose');
   const [rightTab, setRightTab] = useState<RightCoachTab>('actions');
 
   const [selectedCell, setSelectedCell] = useState<{ row: number; col: number } | null>(null);
@@ -319,6 +305,15 @@ export function MyBoardView({
 
   // Single Hero Action Callout — 1 glance tells you the #1 strongest upgrade for YOUR exact board!
   const heroAction = useMemo<HeroActionSpec>(() => {
+    if (board.length === 0 && bench.length === 0 && looseComponents.length === 0) {
+      return {
+        urgency: 'normal',
+        badge: 'BÀN TRỐNG',
+        headline: 'Bấm chọn tướng bạn đang có ở bên dưới (hoặc chuyển sang tab Mảnh đồ rời)',
+        subtext: `Vòng ${stage} · Lv${level} · ${gold}G · ${hp} HP`,
+      };
+    }
+
     if (hp <= 25 && gold >= 20) {
       return {
         urgency: 'critical',
@@ -341,7 +336,7 @@ export function MyBoardView({
     }
 
     const bestPlus = report.bestPlusOneUnits[0];
-    if (board.length < level && bestPlus) {
+    if (board.length > 0 && board.length < level && bestPlus) {
       return {
         urgency: 'warning',
         badge: `THIẾU ${level - board.length} Ô`,
@@ -375,7 +370,19 @@ export function MyBoardView({
         : 'Xếp tướng lên sân hoặc thêm mảnh đồ rời để nhận đề xuất 0ms',
       subtext: bestPlus ? `Tướng +1 mạnh nhất tiếp theo: ${bestPlus.champion.name}` : undefined,
     };
-  }, [hp, gold, report, board.length, level, handleApplySlamOntoBoard, addUnitToBoard, onNotify]);
+  }, [
+    board.length,
+    bench.length,
+    looseComponents.length,
+    stage,
+    hp,
+    gold,
+    report,
+    level,
+    handleApplySlamOntoBoard,
+    addUnitToBoard,
+    onNotify,
+  ]);
 
   const handleRosterClick = (champ: ChampionAsset) => {
     if (addTarget === 'bench') {
@@ -513,6 +520,10 @@ export function MyBoardView({
   };
 
   const handleClearMyBoard = () => {
+    setStage('2-1');
+    setLevel(4);
+    setGold(10);
+    setHp(100);
     setBoard([]);
     setBench([]);
     setLooseComponents([]);
@@ -520,19 +531,7 @@ export function MyBoardView({
     setAiResult(null);
     setCapturedBoardImg(null);
     setLeftTrayTab('roster');
-    onNotify('Đã xóa sạch bàn cờ — bấm chọn tướng bên dưới để nhập bàn của bạn.');
-  };
-
-  const handleLoadSampleBoard = () => {
-    setStage('3-2');
-    setLevel(6);
-    setGold(30);
-    setHp(76);
-    setBoard(STARTER_BOARD);
-    setBench(STARTER_BENCH);
-    setLooseComponents(STARTER_LOOSE);
-    setSelectedCell(null);
-    setAiResult(null);
+    onNotify('Đã đặt lại bàn trống (Vòng 2-1 · Lv4 · 10G · 100 HP).');
   };
 
   const handlePinMyBoardToPip = async () => {
@@ -699,17 +698,14 @@ export function MyBoardView({
               <span>PiP</span>
             </button>
 
-            <button type="button" className="btn btn-ghost btn-sm" onClick={handleLoadSampleBoard}>
-              Mẫu Lv6
-            </button>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={handleClearMyBoard}
-              title="Xóa sạch bàn cờ"
-              aria-label="Xóa bàn"
+              title="Đặt lại bàn trống về Vòng 2-1"
             >
               <RotateCcw size={13} aria-hidden="true" />
+              <span>Ván mới</span>
             </button>
           </>
         }
@@ -1122,7 +1118,7 @@ export function MyBoardView({
             >
               <ArrowRightLeft size={13} aria-hidden="true" />
               <span>Lộ trình bài</span>
-              {report.transitionPaths[0] && (
+              {(board.length > 0 || looseComponents.length > 0) && report.transitionPaths[0] && (
                 <span className="cockpit-badge mono">{report.transitionPaths[0].matchScore}%</span>
               )}
             </button>
@@ -1148,107 +1144,121 @@ export function MyBoardView({
             hidden={rightTab !== 'actions'}
             className="cockpit-panel-body"
           >
-            {report.boardAlerts.length > 0 && (
-              <div className="myboard-alerts-row">
-                {report.boardAlerts.map((alert, i) => (
-                  <div key={i} className="myboard-alert-pill">
-                    <AlertTriangle size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} aria-hidden="true" />
-                    <span>{alert}</span>
+            {board.length === 0 && bench.length === 0 && looseComponents.length === 0 ? (
+              <div className="cockpit-empty-state">
+                <Layers size={28} style={{ color: 'var(--accent)', opacity: 0.7 }} aria-hidden="true" />
+                <strong>Bàn cờ của bạn hiện đang trống</strong>
+                <p className="panel-meta" style={{ maxWidth: '380px', margin: 0, lineHeight: 1.55 }}>
+                  Bấm chọn tướng bạn đang có trong khung <strong>Thêm tướng Set 19</strong> hoặc mảnh đồ rời bên trái. Ngay khi bạn thêm tướng/đồ thật của ván đấu, hệ thống sẽ tự gợi ý <strong>đồ Slam 1 chạm</strong>, <strong>tướng +1 mạnh nhất</strong> và <strong>lộ trình nâng bài</strong>.
+                </p>
+              </div>
+            ) : (
+              <>
+                {report.boardAlerts.length > 0 && (
+                  <div className="myboard-alerts-row">
+                    {report.boardAlerts.map((alert, i) => (
+                      <div key={i} className="myboard-alert-pill">
+                        <AlertTriangle size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} aria-hidden="true" />
+                        <span>{alert}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                )}
+
+                {/* 1-Click Slam Targets */}
+                <div>
+                  <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
+                    <span className="meta-subhead">
+                      Ghép mảnh rời &amp; Lắp lên sân (1-Click)
+                    </span>
+                    <span className="panel-meta mono">{report.slamRecommendations.length} gợi ý</span>
+                  </div>
+
+                  {report.slamRecommendations.length === 0 ? (
+                    <div className="panel-meta" style={{ fontSize: '12px' }}>
+                      Chọn ít nhất 2 mảnh đồ rời bên trái để nhận gợi ý ghép đồ Slam ngay.
+                    </div>
+                  ) : (
+                    <div className="pivot-list">
+                      {report.slamRecommendations.slice(0, 3).map((rec) => (
+                        <div key={rec.item.apiName} className="slam-target-row compact">
+                          <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
+                            <ItemIcon catalog={catalog} nameOrId={rec.item.nameVi} size="sm" />
+                            <div style={{ minWidth: 0 }}>
+                              <div className="pivot-comp-name">
+                                {rec.item.nameVi}{' '}
+                                {rec.isBisMatch && <span className="uncontested-badge">BiS</span>}
+                              </div>
+                              <div className="panel-meta">
+                                {rec.item.recipe.join(' + ')} · {rec.reason}
+                              </div>
+                            </div>
+                          </div>
+
+                          {rec.targetUnit && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => handleApplySlamOntoBoard(rec.item, rec.targetUnit!)}
+                            >
+                              <Check size={12} aria-hidden="true" />
+                              <span>Lắp cho {rec.targetUnit.unitName}</span>
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Top 4 Best +1 Spike Units */}
+                {board.length > 0 && (
+                  <div style={{ marginTop: '4px' }}>
+                    <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
+                      <span className="meta-subhead">Tướng +1 mạnh nhất nên thêm tiếp theo</span>
+                      <span className="panel-meta mono">Shop Lv{level}</span>
+                    </div>
+
+                    <div className="plusone-grid">
+                      {report.bestPlusOneUnits.map((opt) => (
+                        <article key={opt.champion.id} className="plusone-card compact">
+                          <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
+                            <ChampionAvatar
+                              catalog={catalog}
+                              name={opt.champion.name}
+                              apiName={opt.champion.id}
+                              cost={opt.champion.cost}
+                              size="xs"
+                              onSelect={onSelectChampion}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div className="pivot-comp-name">
+                                {opt.champion.name}{' '}
+                                <span className="mono panel-meta">
+                                  ({opt.champion.cost}G · {opt.roleTag})
+                                </span>
+                              </div>
+                              <div className="panel-meta">{opt.reason}</div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => {
+                              addUnitToBoard(opt.champion, null);
+                              onNotify(`Đã thêm ${opt.champion.name} lên sân đấu!`);
+                            }}
+                          >
+                            <Plus size={12} aria-hidden="true" />
+                            <span>Thêm</span>
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
-
-            {/* 1-Click Slam Targets */}
-            <div>
-              <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
-                <span className="meta-subhead">
-                  Ghép mảnh rời &amp; Lắp lên sân (1-Click)
-                </span>
-                <span className="panel-meta mono">{report.slamRecommendations.length} gợi ý</span>
-              </div>
-
-              {report.slamRecommendations.length === 0 ? (
-                <div className="panel-meta" style={{ fontSize: '12px' }}>
-                  Chọn ít nhất 2 mảnh đồ rời bên trái để nhận gợi ý ghép đồ Slam ngay.
-                </div>
-              ) : (
-                <div className="pivot-list">
-                  {report.slamRecommendations.slice(0, 3).map((rec) => (
-                    <div key={rec.item.apiName} className="slam-target-row compact">
-                      <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
-                        <ItemIcon catalog={catalog} nameOrId={rec.item.nameVi} size="sm" />
-                        <div style={{ minWidth: 0 }}>
-                          <div className="pivot-comp-name">
-                            {rec.item.nameVi}{' '}
-                            {rec.isBisMatch && <span className="uncontested-badge">BiS</span>}
-                          </div>
-                          <div className="panel-meta">
-                            {rec.item.recipe.join(' + ')} · {rec.reason}
-                          </div>
-                        </div>
-                      </div>
-
-                      {rec.targetUnit && (
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => handleApplySlamOntoBoard(rec.item, rec.targetUnit!)}
-                        >
-                          <Check size={12} aria-hidden="true" />
-                          <span>Lắp cho {rec.targetUnit.unitName}</span>
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Top 4 Best +1 Spike Units */}
-            <div style={{ marginTop: '4px' }}>
-              <div className="cockpit-sec-head" style={{ marginBottom: '6px' }}>
-                <span className="meta-subhead">Tướng +1 mạnh nhất nên thêm tiếp theo</span>
-                <span className="panel-meta mono">Shop Lv{level}</span>
-              </div>
-
-              <div className="plusone-grid">
-                {report.bestPlusOneUnits.map((opt) => (
-                  <article key={opt.champion.id} className="plusone-card compact">
-                    <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
-                      <ChampionAvatar
-                        catalog={catalog}
-                        name={opt.champion.name}
-                        apiName={opt.champion.id}
-                        cost={opt.champion.cost}
-                        size="xs"
-                        onSelect={onSelectChampion}
-                      />
-                      <div style={{ minWidth: 0 }}>
-                        <div className="pivot-comp-name">
-                          {opt.champion.name}{' '}
-                          <span className="mono panel-meta">
-                            ({opt.champion.cost}G · {opt.roleTag})
-                          </span>
-                        </div>
-                        <div className="panel-meta">{opt.reason}</div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        addUnitToBoard(opt.champion, null);
-                        onNotify(`Đã thêm ${opt.champion.name} lên sân đấu!`);
-                      }}
-                    >
-                      <Plus size={12} aria-hidden="true" />
-                      <span>Thêm</span>
-                    </button>
-                  </article>
-                ))}
-              </div>
-            </div>
           </div>
 
           {/* RIGHT TAB 2: Top 3 Transition Diff Paths (Keep / Replace / Missing) */}

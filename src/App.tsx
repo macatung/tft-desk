@@ -106,13 +106,10 @@ export function App() {
   const [quota, setQuota] = useState<QuotaStatus | null>(null);
   const [metaSelectedCompId, setMetaSelectedCompId] = useState<string | null>(null);
 
-  // Persistent Live Match HUD state (preserved across tab switches!)
+  // Persistent Live Match HUD state (starts completely clean for a fresh match!)
   const [liveActiveCompId, setLiveActiveCompId] = useState<string | null>(null);
-  const [liveStage, setLiveStage] = useState<LiveStageId>('3-2');
-  const [liveSelectedComponents, setLiveSelectedComponents] = useState<string[]>([
-    'Cung Gỗ',
-    'Kiếm B.F.',
-  ]);
+  const [liveStage, setLiveStage] = useState<LiveStageId>('2-1');
+  const [liveSelectedComponents, setLiveSelectedComponents] = useState<string[]>([]);
   const [liveCheckedUnits, setLiveCheckedUnits] = useState<string[]>([]);
 
   // Team Builder shared/seeded build state
@@ -223,23 +220,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load demo player profile automatically on first visit
-  useEffect(() => {
-    void (async () => {
-      try {
-        const demo = await lookupPlayerMatches(plan, {
-          riotId: 'TacticianVN#VN2',
-          region: 'vn2',
-          targetRank,
-          demo: true,
-        });
-        setPlayerAnalysis(demo);
-      } catch {
-        // Ignore on initial boot
-      }
-    })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Clean start on Leo Rank: wait for user to enter their own Riot ID (no auto-demo!)
 
   // Auto-load persisted D1 climb plan whenever player analysis or targetRank changes
   useEffect(() => {
