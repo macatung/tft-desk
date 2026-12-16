@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRight, Lock, X } from 'lucide-react';
 import { resolveChampionAsset } from '../services/apiClient';
+import { getSet19UnlockRule } from '../services/set19Unlocks';
 import type { CatalogPayload, OwnedMetaComp } from '../types/api';
 import { ChampionAvatar, costBorderClass } from './ChampionAvatar';
 import { ItemIcon } from './ItemIcon';
@@ -59,6 +60,11 @@ export function ChampionInfoDialog({
   const asset = useMemo(
     () => (championName ? resolveChampionAsset(catalog, championName) : null),
     [catalog, championName]
+  );
+
+  const unlockRule = useMemo(
+    () => (championName ? getSet19UnlockRule(asset?.name || championName) : null),
+    [asset, championName]
   );
 
   const matchingComps = useMemo(() => {
@@ -128,6 +134,21 @@ export function ChampionInfoDialog({
                   alt={`Ảnh minh họa ${asset.name}`}
                   className="champ-splash-img"
                 />
+              </div>
+            )}
+
+            {unlockRule && (
+              <div className="unlock-dialog-card">
+                <div className="toolbar-group" style={{ gap: '6px' }}>
+                  <Lock size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} aria-hidden="true" />
+                  <strong>
+                    Tướng Mở Khóa Mùa 19 ({unlockRule.cost}G · {unlockRule.shortTag})
+                  </strong>
+                </div>
+                <p style={{ margin: '4px 0 0', fontSize: '12.5px', lineHeight: 1.5 }}>
+                  <strong>Điều kiện:</strong> {unlockRule.conditionVi} Hoàn thành xong sẽ{' '}
+                  <strong>chắc chắn xuất hiện ở ô cuối cửa hàng kế tiếp</strong>.
+                </p>
               </div>
             )}
 

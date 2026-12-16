@@ -9,6 +9,7 @@ import type {
   RewardWeightsConfig,
   RewardWeightsProfile,
 } from '../types/api';
+import { evaluateSet19Unlocks } from './set19Unlocks.ts';
 
 export type RewardActionType =
   | 'HOLD'
@@ -23,6 +24,7 @@ export interface RewardBreakdown {
   streakEv: number;
   hpEv: number;
   flexEv: number;
+  unlockEv: number;
 }
 
 export interface RewardActionCandidate {
@@ -380,6 +382,7 @@ export function evaluateShopAndBoardRewards(params: {
   bench: MyBoardBenchUnit[];
   looseComponents: string[];
   shopUnits: string[]; // up to 5 champion names/ids currently in shop
+  unlockedKeys?: string[];
   catalog: CatalogPayload | null;
   comps: OwnedMetaComp[];
   items: OwnedMetaItem[];
@@ -395,6 +398,7 @@ export function evaluateShopAndBoardRewards(params: {
     bench,
     looseComponents,
     shopUnits,
+    unlockedKeys = [],
     catalog,
     comps,
     items,
@@ -426,6 +430,79 @@ export function evaluateShopAndBoardRewards(params: {
   for (const c of rankedComps) {
     for (const u of c.units) topMetaKeys.add(normKey(u.name));
   }
+  const primaryComp = rankedComps[0] ?? null;
+
+  // Baseline Set 19 Unlock state before action (so we can measure exact Unlock EV + Dilution delta!)
+  const baseUnlocks = evaluateSet19Unlocks({
+    board,
+    bench,
+    gold,
+    level,
+    streak,
+    stage,
+    unlockedKeys,
+    targetComp: primaryComp,
+    catalog,
+  });
+  const baseReadyWanted = new Set(baseUnlocks.readyWanted.map((x) => x.rule.key));
+  const baseDilutionKeys = new Set(baseUnlocks.readyDilutionRisks.map((x) => x.rule.key));
+
+  const computeUnlockDeltaEv = (
+    nextBoard: BuilderUnitPlacement[],
+    nextBench: MyBoardBenchUnit[],
+    nextGold: number,
+    nextLevel: number
+  ): { unlockEv: number; unlockNotes: string[] } => {
+    const nextUnlocks = evaluateSet19Unlocks({
+      board: nextBoard,
+      bench: nextBench,
+      gold: nextGold,
+      level: nextLevel,
+      streak,
+      stage,
+      unlockedKeys,
+      targetComp: primaryComp,
+      catalog,
+    });
+    let ev = 0;
+    const unlockNotes: string[] = [];
+
+    for (const item of nextUnlocks.readyWanted) {
+      if (!baseReadyWanted.has(item.rule.key)) {
+        const bonus =
+          item.rule.cost >= 5
+            ? 3.2
+            : item.rule.cost === 4
+              ? 2.6
+              : item.rule.cost === 3
+                ? 2.1
+                : 1.55;
+        ev += bonus;
+        unlockNotes.push(
+          `Mở khóa ngay ${item.rule.name} (${item.rule.cost}G, +${bonus.toFixed(1)}G EV — chắc chắn ra ở ô cuối Shop tới!).`
+        );
+      }
+    }
+
+    const nextDilutionKeys = new Set(nextUnlocks.readyDilutionRisks.map((x) => x.rule.key));
+    for (const item of nextUnlocks.readyDilutionRisks) {
+      if (!baseDilutionKeys.has(item.rule.key)) {
+        const pen = item.rule.cost >= 4 ? 1.2 : 0.75;
+        ev -= pen;
+        unlockNotes.push(
+          `Cảnh báo loãng bể ${item.rule.cost}G: mở nhầm ${item.rule.name} không thuộc bài (-${pen.toFixed(1)}G EV).`
+        );
+      }
+    }
+    for (const prevRisk of baseUnlocks.readyDilutionRisks) {
+      if (!nextDilutionKeys.has(prevRisk.rule.key)) {
+        ev += 0.6;
+        unlockNotes.push(`Tránh được mở nhầm ${prevRisk.rule.name} (+0.6G bảo vệ bể Shop).`);
+      }
+    }
+
+    return { unlockEv: round2(ev), unlockNotes };
+  };
 
   // Baseline action: HOLD (0.00G EV)
   const holdAction: RewardActionCandidate = {
@@ -437,7 +514,7 @@ export function evaluateShopAndBoardRewards(params: {
       streak <= -2 ? ` · bảo toàn chuỗi thua ${streak}` : streak >= 2 ? ` · chuỗi thắng +${streak}` : ''
     })`,
     totalEv: 0,
-    breakdown: { combatEv: 0, econEv: 0, streakEv: 0, hpEv: 0, flexEv: 0 },
+    breakdown: { combatEv: 0, econEv: 0, streakEv: 0, hpEv: 0, flexEv: 0, unlockEv: 0 },
     goldCost: 0,
     goldAfter: gold,
     interestBefore,
@@ -596,7 +673,15 @@ export function evaluateShopAndBoardRewards(params: {
           );
         }
 
-        const totalEv = round2(combatEv + econEv + streakEv + hpEv + flexEv);
+        const { unlockEv, unlockNotes } = computeUnlockDeltaEv(
+          bestNextBoard,
+          bench,
+          goldAfter,
+          level
+        );
+        notes.unshift(...unlockNotes);
+
+        const totalEv = round2(combatEv + econEv + streakEv + hpEv + flexEv + unlockEv);
 
         candidates.push({
           id: `buy-2star-${champKey}`,
@@ -609,7 +694,7 @@ export function evaluateShopAndBoardRewards(params: {
             interestDelta < 0 ? ` (tụt ${Math.abs(interestDelta)} mốc lãi)` : ' (giữ nguyên mốc lãi)'
           }`,
           totalEv,
-          breakdown: { combatEv, econEv, streakEv, hpEv, flexEv },
+          breakdown: { combatEv, econEv, streakEv, hpEv, flexEv, unlockEv },
           goldCost: buyCost,
           goldAfter,
           interestBefore,
@@ -642,7 +727,9 @@ export function evaluateShopAndBoardRewards(params: {
             const econEvWithSell = round2(
               -resaleLoss + newInterestDelta * compoundFactor + econTraitDelta - benchOpportunityLoss
             );
-            const totalEvWithSell = round2(combatEv + econEvWithSell + streakEv + hpEv + flexEv);
+            const totalEvWithSell = round2(
+              combatEv + econEvWithSell + streakEv + hpEv + flexEv + unlockEv
+            );
 
             candidates.push({
               id: `buy-2star-sellbench-${champKey}`,
@@ -653,7 +740,7 @@ export function evaluateShopAndBoardRewards(params: {
                 .join(', ')} (Bench)`,
               subtitle: `Giữ trọn mốc ${targetFloor}G (${goldAfterSell}G sau bán · 0 mất lãi!)`,
               totalEv: totalEvWithSell,
-              breakdown: { combatEv, econEv: econEvWithSell, streakEv, hpEv, flexEv },
+              breakdown: { combatEv, econEv: econEvWithSell, streakEv, hpEv, flexEv, unlockEv },
               goldCost: buyCost - recovered,
               goldAfter: goldAfterSell,
               interestBefore,
@@ -703,7 +790,7 @@ export function evaluateShopAndBoardRewards(params: {
             interestDelta < 0 ? ' (tụt mốc lãi)' : ' (không tụt lãi)'
           }`,
           totalEv,
-          breakdown: { combatEv: 0, econEv, streakEv: 0, hpEv: 0, flexEv },
+          breakdown: { combatEv: 0, econEv, streakEv: 0, hpEv: 0, flexEv, unlockEv: 0 },
           goldCost: buyCost,
           goldAfter,
           interestBefore,
@@ -764,9 +851,15 @@ export function evaluateShopAndBoardRewards(params: {
         baseEval.traitCounts,
         nextEval.traitCounts
       );
-      const totalEv = round2(combatEv + econEv + streakEv + hpEv);
+      const { unlockEv, unlockNotes } = computeUnlockDeltaEv(
+        nextBoard,
+        bench.filter((b) => b.id !== strongestBench.id),
+        goldAfter,
+        level + 1
+      );
+      const totalEv = round2(combatEv + econEv + streakEv + hpEv + unlockEv);
 
-      if (totalEv > 0.35 || streak >= 2) {
+      if (totalEv > 0.35 || streak >= 2 || unlockEv > 0) {
         candidates.push({
           id: `push-level-${strongestBench.id}`,
           actionType: 'PUSH_LEVEL',
@@ -776,7 +869,7 @@ export function evaluateShopAndBoardRewards(params: {
             traitsGained.length > 0 ? ` · Kích ${traitsGained.join(', ')}` : ''
           }`,
           totalEv,
-          breakdown: { combatEv, econEv, streakEv, hpEv, flexEv: 0 },
+          breakdown: { combatEv, econEv, streakEv, hpEv, flexEv: 0, unlockEv },
           goldCost: 4,
           goldAfter,
           interestBefore,
@@ -786,6 +879,7 @@ export function evaluateShopAndBoardRewards(params: {
           traitsGained,
           traitsLost,
           notes: [
+            ...unlockNotes,
             streak >= 2
               ? `Đẩy cấp giữ chuỗi thắng +${streak} và ép máu lobby.`
               : `Thêm ${strongestBench.unitName} tăng +${round2(deltaPower)} sức mạnh sân.`,

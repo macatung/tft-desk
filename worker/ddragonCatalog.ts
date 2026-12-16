@@ -94,6 +94,20 @@ const SET19_CHAMPION_TRAITS: Record<string, string[]> = {
   kobuko: ['Hyperpop', 'Đấu Sĩ'],
   zoe: ['Beach Pop', 'Pháp Sư'],
   smeech: ['Jazz', 'Đồ Tể'],
+  tibbers: ['Dũng Sĩ', 'Pháp Sư'],
+  tristana: ['Hyperpop', 'Xạ Thuật Sư'],
+  alistar: ['Vệ Sĩ', 'Đấu Sĩ'],
+  wukong: ['Dũng Sĩ', 'Đấu Sĩ'],
+  gwen: ['Ionic Spark', 'Đồ Tể'],
+  janna: ['Hitmaker', 'Thuật Sư'],
+  leesin: ['Hitmaker', 'Đấu Sĩ'],
+  pyke: ['Ngoại Đạo', 'Đồ Tể'],
+  taliyah: ['Beach Pop', 'Pháp Sư'],
+  teemo: ['Hyperpop', 'Xạ Thuật Sư'],
+  baronnashor: ['Baron', 'Đấu Sĩ'],
+  rakan: ['Collab', 'Vệ Sĩ'],
+  sona: ['Collab', 'Pháp Sư'],
+  malzahar: ['Baron', 'Pháp Sư'],
 };
 
 export function normalizeAssetKey(input: string): string {

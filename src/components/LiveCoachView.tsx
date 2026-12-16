@@ -10,6 +10,7 @@ import {
   KeyRound,
   LayoutGrid,
   Loader2,
+  Lock,
   Mic,
   MicOff,
   Monitor,
@@ -49,6 +50,7 @@ import {
   LIVE_STAGES,
   rankInstantPivotOptions,
 } from '../services/liveMatchMath';
+import { getSet19UnlockRule } from '../services/set19Unlocks';
 import type {
   CatalogPayload,
   CounterPositionPreset,
@@ -1496,13 +1498,18 @@ export function LiveCoachView({
                   <div className="live-checklist-grid compact">
                     {activeComp.units.map((u, idx) => {
                       const checked = checkedUnitNames.includes(u.name);
+                      const unlockRule = getSet19UnlockRule(u.name);
                       return (
                         <button
                           key={`${u.apiName}-${idx}`}
                           type="button"
                           className={`live-check-tile ${checked ? 'checked' : ''}`}
                           onClick={() => toggleCheckedUnit(u.name)}
-                          title={`Đánh dấu đã mua ${u.name}`}
+                          title={
+                            unlockRule
+                              ? `${u.name} (🔒 Mở khóa: ${unlockRule.conditionVi}) — bấm đánh dấu đã mua`
+                              : `Đánh dấu đã mua ${u.name}`
+                          }
                         >
                           <ChampionAvatar
                             catalog={catalog}
@@ -1513,6 +1520,15 @@ export function LiveCoachView({
                             size="xs"
                             showName
                           />
+                          {unlockRule && !checked && (
+                            <span
+                              className="unlock-corner-badge"
+                              aria-label={`Tướng mở khóa: ${unlockRule.shortTag}`}
+                              title={`🔒 ${unlockRule.conditionVi}`}
+                            >
+                              <Lock size={9} aria-hidden="true" />
+                            </span>
+                          )}
                           {checked && (
                             <span className="live-check-mark" aria-label="Đã mua">
                               <Check size={10} aria-hidden="true" />
@@ -1522,6 +1538,35 @@ export function LiveCoachView({
                       );
                     })}
                   </div>
+
+                  {(() => {
+                    const compLocks = activeComp.units
+                      .map((u) => ({ unit: u, rule: getSet19UnlockRule(u.name) }))
+                      .filter((x): x is { unit: typeof activeComp.units[number]; rule: NonNullable<ReturnType<typeof getSet19UnlockRule>> } =>
+                        Boolean(x.rule)
+                      );
+                    if (compLocks.length === 0) return null;
+                    return (
+                      <details className="cockpit-disclosure" style={{ marginTop: '6px' }}>
+                        <summary>
+                          <Lock size={11} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                          <span>
+                            Điều kiện mở khóa Mùa 19 của bài này ({compLocks.length} tướng bị khóa đầu trận)
+                          </span>
+                        </summary>
+                        <div className="cockpit-disclosure-body" style={{ gap: '4px' }}>
+                          {compLocks.map(({ unit, rule }) => (
+                            <div key={rule.key} className="unlock-mini-line">
+                              <strong>
+                                {unit.name} ({rule.cost}G):
+                              </strong>{' '}
+                              <span>{rule.conditionVi}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    );
+                  })()}
                 </div>
 
                 {/* Compact 2-Column BiS Strip (Green highlight for craftable items!) */}

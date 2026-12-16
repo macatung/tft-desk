@@ -715,7 +715,7 @@ ${metaContext}`;
 - Trên sân (${req.board.length} tướng): ${boardDesc}
 - Hàng chờ (${req.bench.length} tướng): ${benchDesc}
 - Cửa hàng (Shop): ${shopDesc}
-- Mảnh đồ rời: ${looseDesc}${req.rewardSummary ? `\n- Kết quả hàm toán Reward Engine (0ms): ${req.rewardSummary}` : ''}${req.note ? `\n- Câu hỏi thêm: ${req.note}` : ''}`;
+- Mảnh đồ rời: ${looseDesc}${req.rewardSummary ? `\n- Kết quả hàm toán Reward Engine (0ms): ${req.rewardSummary}` : ''}${req.unlockSummary ? `\n- Mở khóa tướng Mùa 19 (32 tướng khóa): ${req.unlockSummary}` : ''}${req.note ? `\n- Câu hỏi thêm: ${req.note}` : ''}`;
 
   // Support optional session BYOK DeepSeek key cleanly too
   const sessionKey = (req.sessionApiKey || '').trim();

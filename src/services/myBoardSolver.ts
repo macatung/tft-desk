@@ -7,6 +7,11 @@ import type {
   OwnedMetaComp,
   OwnedMetaItem,
 } from '../types/api';
+import {
+  evaluateSet19Unlocks,
+  getSet19UnlockRule,
+  type Set19UnlockReport,
+} from './set19Unlocks.ts';
 
 function getCraftableSlamsLocal(
   selectedComponents: string[],
@@ -32,6 +37,8 @@ export interface PlusOneSpikeOption {
   roleTag: 'Tuyến đầu' | 'Tuyến sau';
   spikeScore: number;
   reason: string;
+  isLocked?: boolean;
+  unlockShortTag?: string;
 }
 
 export interface BoardSlamTargetOption {
@@ -62,6 +69,7 @@ export interface MyBoardAnalysisReport {
   bestPlusOneUnits: PlusOneSpikeOption[];
   slamRecommendations: BoardSlamTargetOption[];
   transitionPaths: BoardTransitionPath[];
+  unlockReport: Set19UnlockReport;
 }
 
 function normKey(input: string): string {
@@ -126,11 +134,26 @@ export function analyzeMyCurrentBoard(params: {
   gold: number;
   hp: number;
   stage: LiveStageId;
+  streak?: number;
+  unlockedKeys?: string[];
   catalog: CatalogPayload | null;
   comps: OwnedMetaComp[];
   items: OwnedMetaItem[];
 }): MyBoardAnalysisReport {
-  const { board, bench, looseComponents, level, gold, hp, stage, catalog, comps, items } = params;
+  const {
+    board,
+    bench,
+    looseComponents,
+    level,
+    gold,
+    hp,
+    stage,
+    streak = 0,
+    unlockedKeys = [],
+    catalog,
+    comps,
+    items,
+  } = params;
 
   // 1. Live active traits & board composition stats
   const seenBoardKeys = new Set<string>();
@@ -259,7 +282,33 @@ export function analyzeMyCurrentBoard(params: {
     (primaryMetaComp?.units ?? []).map((u) => normKey(u.name))
   );
 
-  // 4. Best +1 Spike Units across all 94 Set 19 champions
+  // Set 19 Unlockable Champions (32 locks) evaluation + Pool Dilution Alerts
+  const unlockReport = evaluateSet19Unlocks({
+    board,
+    bench,
+    gold,
+    level,
+    streak,
+    stage,
+    unlockedKeys,
+    targetComp: board.length > 0 ? primaryMetaComp : null,
+    catalog,
+  });
+  for (const warn of unlockReport.dilutionWarnings.slice(0, 2)) {
+    boardAlerts.unshift(warn);
+  }
+  for (const ready of unlockReport.readyAlerts.slice(0, 2)) {
+    boardAlerts.push(ready);
+  }
+
+  const unlockedKeySet = new Set<string>([
+    ...unlockedKeys.map(normKey),
+    ...board.map((u) => normKey(u.unitName)),
+    ...bench.map((b) => normKey(b.unitName)),
+  ]);
+  const readyUnlockKeys = new Set<string>(unlockReport.readyWanted.map((x) => x.rule.key));
+
+  // 4. Best +1 Spike Units across all 94 Set 19 champions (unlock-aware!)
   const maxAllowedCost = level <= 4 ? 3 : level <= 6 ? 4 : 5;
   const bestPlusOneUnits: PlusOneSpikeOption[] = (catalog?.champions ?? [])
     .filter((champ) => {
@@ -296,9 +345,26 @@ export function analyzeMyCurrentBoard(params: {
       const metaOverlapBonus = primaryMetaUnitKeys.has(normKey(champ.name)) ? 22 : 0;
       const benchReadyBonus = benchNames.has(normKey(champ.name)) ? 18 : 0;
       const costQuality = champ.cost * 3;
-      const spikeScore = synergyScore + balanceBonus + metaOverlapBonus + benchReadyBonus + costQuality;
+
+      const unlockRule = getSet19UnlockRule(champ.name);
+      const isLocked = Boolean(
+        unlockRule &&
+          !unlockedKeySet.has(unlockRule.key) &&
+          !unlockedKeySet.has(normKey(champ.name))
+      );
+      const isUnlockReady = Boolean(unlockRule && readyUnlockKeys.has(unlockRule.key));
+      // Discount still-locked units unless their unlock condition is already READY for next shop!
+      const unlockAdjust = isUnlockReady ? 16 : isLocked ? -12 : 0;
+
+      const spikeScore =
+        synergyScore + balanceBonus + metaOverlapBonus + benchReadyBonus + costQuality + unlockAdjust;
 
       const reasons: string[] = [];
+      if (isUnlockReady && unlockRule) {
+        reasons.push(`Sẵn sàng mở khóa (ra ở ô cuối Shop tới!)`);
+      } else if (isLocked && unlockRule) {
+        reasons.push(`🔒 Cần mở khóa: ${unlockRule.shortTag}`);
+      }
       if (benchReadyBonus > 0) reasons.push('Đang sẵn trên Hàng chờ!');
       if (unlockedTraits.length > 0) reasons.push(`Kích ${unlockedTraits.slice(0, 2).join(' + ')}`);
       if (metaOverlapBonus > 0 && primaryMetaComp) {
@@ -312,6 +378,8 @@ export function analyzeMyCurrentBoard(params: {
         roleTag: isFront ? ('Tuyến đầu' as const) : ('Tuyến sau' as const),
         spikeScore,
         reason: reasons.join(' · '),
+        isLocked: isLocked && !isUnlockReady,
+        unlockShortTag: unlockRule?.shortTag,
       };
     })
     .sort((a, b) => b.spikeScore - a.spikeScore || b.champion.cost - a.champion.cost)
@@ -394,5 +462,6 @@ export function analyzeMyCurrentBoard(params: {
     bestPlusOneUnits,
     slamRecommendations,
     transitionPaths,
+    unlockReport,
   };
 }

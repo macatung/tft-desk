@@ -9,6 +9,7 @@ import {
   KeyRound,
   Layers,
   Loader2,
+  Lock,
   Monitor,
   MonitorOff,
   PictureInPicture2,
@@ -19,6 +20,7 @@ import {
   Store,
   Trash2,
   TrendingUp,
+  Unlock,
   UserPlus,
 } from 'lucide-react';
 import {
@@ -35,6 +37,7 @@ import {
   evaluateShopAndBoardRewards,
   type RewardActionCandidate,
 } from '../services/rewardEngine';
+import { getSet19UnlockRule } from '../services/set19Unlocks';
 import type {
   BuilderUnitPlacement,
   CatalogPayload,
@@ -68,7 +71,7 @@ interface MyBoardViewProps {
 }
 
 type LeftTrayTab = 'loose' | 'roster' | 'shop';
-type RightCoachTab = 'actions' | 'paths' | 'ai';
+type RightCoachTab = 'actions' | 'paths' | 'unlocks' | 'ai';
 
 const STORAGE_KEY = 'tactician-desk-myboard-v2';
 
@@ -93,6 +96,7 @@ interface PersistedBoardState {
   bench: MyBoardBenchUnit[];
   looseComponents: string[];
   shopUnits: string[];
+  unlockedKeys: string[];
 }
 
 function loadPersistedBoard(): PersistedBoardState | null {
@@ -113,6 +117,7 @@ function loadPersistedBoard(): PersistedBoardState | null {
       bench: parsed.bench,
       looseComponents: Array.isArray(parsed.looseComponents) ? parsed.looseComponents : [],
       shopUnits: Array.isArray(parsed.shopUnits) ? parsed.shopUnits.slice(0, 5) : [],
+      unlockedKeys: Array.isArray(parsed.unlockedKeys) ? parsed.unlockedKeys : [],
     };
   } catch {
     return null;
@@ -163,6 +168,8 @@ export function MyBoardView({
   const [bench, setBench] = useState<MyBoardBenchUnit[]>(initial?.bench ?? []);
   const [looseComponents, setLooseComponents] = useState<string[]>(initial?.looseComponents ?? []);
   const [shopUnits, setShopUnits] = useState<string[]>(initial?.shopUnits ?? []);
+  const [unlockedKeys, setUnlockedKeys] = useState<string[]>(initial?.unlockedKeys ?? []);
+  const [unlockFilterCost, setUnlockFilterCost] = useState<number>(0);
 
   const [leftTrayTab, setLeftTrayTab] = useState<LeftTrayTab>(
     (initial?.board?.length ?? 0) === 0 ? 'roster' : 'loose'
@@ -204,12 +211,13 @@ export function MyBoardView({
         bench,
         looseComponents,
         shopUnits,
+        unlockedKeys,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [stage, level, gold, hp, streak, board, bench, looseComponents, shopUnits]);
+  }, [stage, level, gold, hp, streak, board, bench, looseComponents, shopUnits, unlockedKeys]);
 
   useEffect(() => {
     return () => {
@@ -229,11 +237,13 @@ export function MyBoardView({
         gold,
         hp,
         stage,
+        streak,
+        unlockedKeys,
         catalog,
         comps,
         items,
       }),
-    [board, bench, looseComponents, level, gold, hp, stage, catalog, comps, items]
+    [board, bench, looseComponents, level, gold, hp, stage, streak, unlockedKeys, catalog, comps, items]
   );
 
   const rewardReport = useMemo(
@@ -248,6 +258,7 @@ export function MyBoardView({
         bench,
         looseComponents,
         shopUnits,
+        unlockedKeys,
         catalog,
         comps,
         items,
@@ -263,12 +274,19 @@ export function MyBoardView({
       bench,
       looseComponents,
       shopUnits,
+      unlockedKeys,
       catalog,
       comps,
       items,
       rewardWeights,
     ]
   );
+
+  const toggleUnlockKey = (key: string) => {
+    setUnlockedKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  };
 
   const cellMap = useMemo(() => {
     const map = new Map<string, BuilderUnitPlacement>();
@@ -782,6 +800,7 @@ export function MyBoardView({
     setBench([]);
     setLooseComponents([]);
     setShopUnits([]);
+    setUnlockedKeys([]);
     setSelectedCell(null);
     setAiResult(null);
     setCapturedBoardImg(null);
@@ -876,6 +895,18 @@ export function MyBoardView({
         }
       }
 
+      const unlockParts: string[] = [];
+      if (report.unlockReport.readyWanted.length > 0) {
+        unlockParts.push(
+          `Sẵn sàng mở khóa: ${report.unlockReport.readyWanted.map((x) => x.rule.name).join(', ')}`
+        );
+      }
+      if (report.unlockReport.readyDilutionRisks.length > 0) {
+        unlockParts.push(
+          `Cảnh báo loãng bể Shop: ${report.unlockReport.readyDilutionRisks.map((x) => x.rule.name).join(', ')}`
+        );
+      }
+
       const res = await adviseMyBoardApi(plan, {
         stage,
         level,
@@ -884,6 +915,7 @@ export function MyBoardView({
         streak,
         shopUnits: shopUnits.length > 0 ? shopUnits : undefined,
         rewardSummary: shopUnits.length > 0 ? rewardReport.compactSummary : undefined,
+        unlockSummary: unlockParts.length > 0 ? unlockParts.join(' | ') : undefined,
         board,
         bench,
         looseComponents,
@@ -1338,13 +1370,21 @@ export function MyBoardView({
                 <div className="builder-roster-grid" style={{ maxHeight: '190px', padding: 0 }}>
                   {filteredChampions.map((champ) => {
                     const onBoard = placedKeys.has(normalizeClientKey(champ.name));
+                    const lockRule = getSet19UnlockRule(champ.name);
+                    const isStillLocked = Boolean(
+                      lockRule && !onBoard && !unlockedKeys.includes(lockRule.key)
+                    );
                     return (
                       <button
                         key={champ.id}
                         type="button"
                         className={`roster-champ-tile ${onBoard ? 'on-board' : ''}`}
                         onClick={() => handleRosterClick(champ)}
-                        title={`Thêm ${champ.name} (${champ.cost}G) vào ${addTarget === 'board' ? 'Sân' : 'Bench'}`}
+                        title={
+                          isStillLocked && lockRule
+                            ? `${champ.name} (${champ.cost}G · 🔒 Mở khóa: ${lockRule.conditionVi})`
+                            : `Thêm ${champ.name} (${champ.cost}G) vào ${addTarget === 'board' ? 'Sân' : 'Bench'}`
+                        }
                       >
                         <div className={`champ-avatar-frame avatar-sm ${costBorderClass(champ.cost)}`}>
                           <img
@@ -1357,6 +1397,11 @@ export function MyBoardView({
                         </div>
                         <span className="roster-champ-name">{champ.name}</span>
                         <span className="roster-champ-cost mono">{champ.cost}G</span>
+                        {isStillLocked && (
+                          <span className="unlock-corner-badge" aria-label="Tướng mở khóa">
+                            <Lock size={8} aria-hidden="true" />
+                          </span>
+                        )}
                         {onBoard && <span className="roster-placed-dot" aria-label="Đang trên sân" />}
                       </button>
                     );
@@ -1514,6 +1559,31 @@ export function MyBoardView({
             <button
               type="button"
               role="tab"
+              id="myboard-tab-unlocks"
+              className="cockpit-tab"
+              aria-selected={rightTab === 'unlocks'}
+              onClick={() => setRightTab('unlocks')}
+            >
+              <Lock size={13} aria-hidden="true" />
+              <span>Mở khóa</span>
+              {report.unlockReport.readyDilutionRisks.length > 0 ? (
+                <span className="cockpit-badge danger mono">
+                  !{report.unlockReport.readyDilutionRisks.length}
+                </span>
+              ) : report.unlockReport.readyWanted.length > 0 ? (
+                <span className="cockpit-badge mono" style={{ background: 'var(--success)', color: '#0c1218' }}>
+                  {report.unlockReport.readyWanted.length}
+                </span>
+              ) : (
+                <span className="cockpit-badge mono">
+                  {report.unlockReport.unlockedCount}/{report.unlockReport.totalUnlockables}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
               id="myboard-tab-ai"
               className="cockpit-tab"
               aria-selected={rightTab === 'ai'}
@@ -1581,6 +1651,9 @@ export function MyBoardView({
                     { lbl: 'Máu', val: b.hpEv },
                     { lbl: 'Cầm đồ', val: b.flexEv },
                   ];
+                  if (Math.abs(b.unlockEv) >= 0.05) {
+                    chips.push({ lbl: 'Mở khóa', val: b.unlockEv });
+                  }
                   return (
                     <div className="reward-breakdown-row">
                       {chips.map((ch) => (
@@ -1729,6 +1802,11 @@ export function MyBoardView({
                                 <span className="mono panel-meta">
                                   ({opt.champion.cost}G · {opt.roleTag})
                                 </span>
+                                {opt.isLocked && (
+                                  <span className="unlock-pill-mini" title={opt.unlockShortTag}>
+                                    🔒 Khóa
+                                  </span>
+                                )}
                               </div>
                               <div className="panel-meta">{opt.reason}</div>
                             </div>
@@ -1822,7 +1900,143 @@ export function MyBoardView({
             </div>
           </div>
 
-          {/* RIGHT TAB 3: DeepSeek AI 3-Action Coach + Screen Capture */}
+          {/* RIGHT TAB 3: Set 19 — 32 Unlockable Champions Tracker & Pool Dilution Guard */}
+          <div
+            role="tabpanel"
+            aria-labelledby="myboard-tab-unlocks"
+            hidden={rightTab !== 'unlocks'}
+            className="cockpit-panel-body"
+          >
+            <div className="cockpit-sec-head">
+              <span className="meta-subhead">
+                32 Tướng Mở Khóa Mùa 19 ({report.unlockReport.unlockedCount}/32 đã mở)
+              </span>
+              <div className="cost-filter-group">
+                {[0, 1, 4, 5, 7].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`cost-filter-btn ${unlockFilterCost === c ? 'active' : ''}`}
+                    onClick={() => setUnlockFilterCost(c)}
+                  >
+                    {c === 0 ? 'All' : c === 1 ? '1–3G' : `${c}G`}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {report.unlockReport.readyDilutionRisks.length > 0 && (
+              <div className="unlock-alert-box danger">
+                <strong>⚠ Cảnh báo Loãng bể Shop (Pool Dilution):</strong>
+                {report.unlockReport.readyDilutionRisks.map((d) => (
+                  <div key={d.rule.key} style={{ fontSize: '12px', marginTop: '3px' }}>
+                    • <strong>{d.rule.name} ({d.rule.cost}G)</strong> đang đủ điều kiện mở ({d.rule.shortTag}) nhưng không nằm trong khung bài mục tiêu — tránh kích mở nhầm làm giảm tỉ lệ roll chủ lực!
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {report.unlockReport.readyWanted.length > 0 && (
+              <div className="unlock-alert-box ready">
+                <strong>✓ Sẵn sàng xuất hiện ở ô cuối cửa hàng kế tiếp:</strong>
+                {report.unlockReport.readyWanted.map((item) => (
+                  <div key={item.rule.key} className="unlock-ready-row">
+                    <span>
+                      <strong>{item.rule.name} ({item.rule.cost}G)</strong> — {item.progressLabel}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => toggleUnlockKey(item.rule.key)}
+                    >
+                      Đánh dấu đã mở
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="unlock-list-scroll">
+              {report.unlockReport.allItems
+                .filter((it) => {
+                  if (unlockFilterCost === 0) return true;
+                  if (unlockFilterCost === 1) return it.rule.cost <= 3;
+                  return it.rule.cost === unlockFilterCost;
+                })
+                .sort((a, b) => {
+                  const rank = (s: string) =>
+                    s === 'ready' ? 0 : s === 'near' ? 1 : s === 'locked' ? 2 : 3;
+                  return (
+                    rank(a.status) - rank(b.status) ||
+                    Number(b.isWantedByTargetComp) - Number(a.isWantedByTargetComp) ||
+                    a.rule.cost - b.rule.cost
+                  );
+                })
+                .map((it) => (
+                  <div
+                    key={it.rule.key}
+                    className={`unlock-item-row status-${it.status} ${
+                      it.isDilutionRisk ? 'is-dilution' : ''
+                    }`}
+                  >
+                    <div className="toolbar-group" style={{ gap: '8px', flex: 1, minWidth: 0 }}>
+                      <ChampionAvatar
+                        catalog={catalog}
+                        name={it.rule.name.replace(/\s*\(.*\)$/, '')}
+                        cost={it.rule.cost}
+                        size="xs"
+                        onSelect={onSelectChampion}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="pivot-comp-name" style={{ fontSize: '12px' }}>
+                          <span>{it.rule.name}</span>
+                          <span className="mono panel-meta">({it.rule.cost}G)</span>
+                          {it.isWantedByTargetComp && (
+                            <span className="uncontested-badge">Cần cho bài</span>
+                          )}
+                          {it.status === 'ready' && !it.isDilutionRisk && (
+                            <span className="uncontested-badge">Sẵn sàng!</span>
+                          )}
+                          {it.isDilutionRisk && (
+                            <span className="contested-badge">Loãng bể!</span>
+                          )}
+                        </div>
+                        <div className="panel-meta">
+                          {it.status === 'near' || it.status === 'ready'
+                            ? it.progressLabel
+                            : it.rule.conditionVi}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${it.status === 'unlocked' ? 'btn-primary' : 'btn-ghost'}`}
+                      onClick={() => toggleUnlockKey(it.rule.key)}
+                      title={
+                        it.status === 'unlocked'
+                          ? 'Bỏ đánh dấu đã mở khóa'
+                          : 'Đánh dấu đã mở khóa tướng này trong trận'
+                      }
+                    >
+                      {it.status === 'unlocked' ? (
+                        <>
+                          <Unlock size={11} aria-hidden="true" />
+                          <span>Đã mở</span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock size={11} aria-hidden="true" />
+                          <span>Mở</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          {/* RIGHT TAB 4: DeepSeek AI 3-Action Coach + Screen Capture */}
           <div
             role="tabpanel"
             aria-labelledby="myboard-tab-ai"

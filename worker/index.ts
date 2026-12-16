@@ -875,6 +875,7 @@ app.post('/api/my-board/advise', async (c) => {
     streak: typeof body.streak === 'number' ? body.streak : undefined,
     shopUnits: Array.isArray(body.shopUnits) ? body.shopUnits.slice(0, 5) : undefined,
     rewardSummary: typeof body.rewardSummary === 'string' ? body.rewardSummary.slice(0, 320) : undefined,
+    unlockSummary: typeof body.unlockSummary === 'string' ? body.unlockSummary.slice(0, 320) : undefined,
     board: Array.isArray(body.board) ? body.board : [],
     bench: Array.isArray(body.bench) ? body.bench : [],
     looseComponents: Array.isArray(body.looseComponents) ? body.looseComponents : [],

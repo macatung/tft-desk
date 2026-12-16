@@ -380,6 +380,7 @@ export interface MyBoardAdviseRequest {
   streak?: number;
   shopUnits?: string[];
   rewardSummary?: string;
+  unlockSummary?: string;
   board: BuilderUnitPlacement[];
   bench: MyBoardBenchUnit[];
   looseComponents: string[];
