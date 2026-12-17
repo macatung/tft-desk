@@ -49,6 +49,7 @@ import type {
   PlanMode,
   QuotaStatus,
   RewardWeightsProfile,
+  ScanBoardResult,
 } from '../types/api';
 import { AdBannerSlot } from './AdBannerSlot';
 import { ChampionAvatar, costBorderClass } from './ChampionAvatar';
@@ -375,6 +376,24 @@ export function MyBoardView({
       onNotify(`Đã ghép ${item.nameVi} và lắp ngay cho ${target.unitName}!`);
     },
     [looseComponents, onNotify]
+  );
+
+  const handleApplyScannedBoard = useCallback(
+    (res: ScanBoardResult) => {
+      if (res.stage) setStage(res.stage);
+      if (typeof res.level === 'number') setLevel(res.level);
+      if (typeof res.gold === 'number') setGold(res.gold);
+      if (typeof res.hp === 'number') setHp(res.hp);
+      if (res.board.length > 0) setBoard(res.board);
+      if (res.bench.length > 0) setBench(res.bench);
+      if (res.looseComponents.length > 0) setLooseComponents(res.looseComponents);
+      setSelectedCell(null);
+      setRightTab('actions');
+      onNotify(
+        `Đã tự điền Bàn 4×7: ${res.board.length} tướng sân · ${res.bench.length} hàng chờ · ${res.looseComponents.length} mảnh đồ!`
+      );
+    },
+    [onNotify]
   );
 
   const handleAddToShop = (champName: string, copies = 1) => {
@@ -1272,7 +1291,7 @@ export function MyBoardView({
                   onClick={() => setLeftTrayTab('shop')}
                 >
                   <Store size={13} aria-hidden="true" />
-                  <span>Shop &amp; Reward</span>
+                  <span>Quét &amp; Shop</span>
                   {shopUnits.length > 0 && (
                     <span className="cockpit-badge mono">{shopUnits.length}/5</span>
                   )}
@@ -1464,14 +1483,26 @@ export function MyBoardView({
                   })}
                 </div>
 
-                {/* Browser-Native Zero-Cost Local Vision Shop Scanner (Practice / VOD) */}
+                {/* Browser-Native 3-Mode Scanner: Shop (0đ) + 3 Augments (0đ) + Auto-Fill 4×7 Board (AI) */}
                 <div style={{ marginTop: '7px' }}>
                   <LocalShopScannerPanel
+                    plan={plan}
                     catalog={catalog}
+                    stage={stage}
+                    hp={hp}
+                    gold={gold}
+                    streak={streak}
+                    activeTraits={report.activeTraits}
+                    equippedItemCount={report.equippedItemCount}
+                    looseComponentsCount={looseComponents.length}
+                    boardUnitNames={board.map((u) => u.unitName)}
+                    targetComp={report.transitionPaths[0]?.comp ?? null}
                     onDetectedShopUnits={(names) => {
                       setShopUnits(names.slice(0, 5));
                       setRightTab('actions');
                     }}
+                    onApplyScannedBoard={handleApplyScannedBoard}
+                    onQuotaUpdate={onQuotaUpdate}
                     onNotify={onNotify}
                   />
                 </div>

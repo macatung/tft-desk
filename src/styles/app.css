@@ -4724,6 +4724,188 @@ dialog::backdrop {
   accent-color: var(--accent);
 }
 
+.scanner-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.scanner-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.scanner-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.scanner-mode-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.aug-manual-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.aug-pick-dropdown {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 150px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  padding: 4px;
+}
+
+.aug-pick-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.aug-pick-option:hover {
+  background: var(--bg-elevated);
+}
+
+.aug-mini-icon,
+.aug-rec-icon {
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.aug-rec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aug-rec-card {
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.aug-rec-card.top-pick {
+  border-color: rgba(201, 162, 77, 0.65);
+  background: var(--accent-soft);
+}
+
+.aug-rec-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.aug-rec-title-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.aug-rec-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.aug-role-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.aug-role-badge.role-econ {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.aug-role-badge.role-combat {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.aug-role-badge.role-items {
+  border-color: var(--info);
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.aug-role-badge.role-emblem {
+  border-color: var(--success);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.aug-rec-score-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.aug-rec-reasons {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.scan-board-preview-card {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.scan-board-preview-card.ready {
+  border-color: rgba(46, 204, 113, 0.5);
+  background: var(--success-soft);
+}
+
 @media (max-width: 980px) {
   .cockpit-grid,
   .myboard-grid,

@@ -27,6 +27,8 @@ import type {
   RewardWeightsProfile,
   RiotPlatformRegion,
   SavedBuildRecord,
+  ScanBoardRequest,
+  ScanBoardResult,
   SingleMatchAuditResult,
   TargetClimbRank,
   TraitAsset,
@@ -325,6 +327,16 @@ export function adviseMyBoardApi(
   payload: MyBoardAdviseRequest
 ): Promise<MyBoardAdviseResult & { quota: QuotaStatus }> {
   return apiFetch<MyBoardAdviseResult & { quota: QuotaStatus }>('/api/my-board/advise', plan, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function scanBoardScreenshotApi(
+  plan: PlanMode,
+  payload: ScanBoardRequest
+): Promise<ScanBoardResult & { quota: QuotaStatus }> {
+  return apiFetch<ScanBoardResult & { quota: QuotaStatus }>('/api/my-board/scan-board', plan, {
     method: 'POST',
     body: JSON.stringify(payload),
   });

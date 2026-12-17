@@ -397,6 +397,27 @@ export interface MyBoardAdviseResult {
   providerUsed: string;
 }
 
+export interface ScanBoardRequest {
+  imageBase64: string;
+  mimeType?: string;
+  sessionApiKey?: string;
+}
+
+export interface ScanBoardResult {
+  detected: boolean;
+  requiresVisionKey?: boolean;
+  stage?: LiveStageId;
+  level?: number;
+  gold?: number;
+  hp?: number;
+  board: BuilderUnitPlacement[];
+  bench: MyBoardBenchUnit[];
+  looseComponents: string[];
+  confidenceNote: string;
+  modelUsed: string;
+  providerUsed: string;
+}
+
 export interface RewardWeightsConfig {
   combatScale: number;
   econCompoundEarly: number;

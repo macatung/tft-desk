@@ -23,6 +23,7 @@ import {
   analyzePracticeSnapshot,
   answerQuickVoiceLookup,
   mintGeminiLiveEphemeralToken,
+  scanBoardFromScreenshot,
 } from './liveCoachApi';
 import { getOwnedMetaFromD1, loadItemNameLookupFromD1, runRiotMetaSync } from './metaAggregator';
 import {
@@ -55,6 +56,7 @@ import type {
   PlayerAnalysisPayload,
   PlayerMatchRecord,
   RewardDecisionFeedbackRequest,
+  ScanBoardRequest,
 } from './types';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -886,6 +888,48 @@ app.post('/api/my-board/advise', async (c) => {
   };
 
   const result = await adviseMyCurrentBoard(c.env, plan, req, meta.comps, meta.items);
+  return c.json({ ...result, quota });
+});
+
+app.post('/api/my-board/scan-board', async (c) => {
+  const body = await c.req
+    .json<Partial<ScanBoardRequest>>()
+    .catch(() => ({} as Partial<ScanBoardRequest>));
+
+  if (!body.imageBase64) {
+    return c.json({ error: 'Thiếu ảnh chụp màn hình (imageBase64).' }, 400);
+  }
+
+  const plan = parsePlanHeader(c.req.header('X-Demo-Plan'));
+  const usageKey = await deriveUsageKey(c.req.raw);
+  const statusBefore = await getQuotaStatus(c.env, usageKey, plan);
+  let quota = statusBefore;
+
+  if (statusBefore.aiConfigured || Boolean(body.sessionApiKey?.trim())) {
+    const gate = await consumeAiQuota(c.env, usageKey, plan);
+    if (!gate.allowed) {
+      return c.json(
+        {
+          error: 'Đã hết lượt AI miễn phí hôm nay. Nâng cấp Pro hoặc dùng bộ quét Local 0đ.',
+          quota: gate.quota,
+        },
+        429
+      );
+    }
+    quota = gate.quota;
+  }
+
+  const catalog = await fetchRiotDDragonCatalog();
+  const result = await scanBoardFromScreenshot(
+    c.env,
+    plan,
+    {
+      imageBase64: body.imageBase64,
+      mimeType: body.mimeType,
+      sessionApiKey: body.sessionApiKey,
+    },
+    catalog
+  );
   return c.json({ ...result, quota });
 });
 

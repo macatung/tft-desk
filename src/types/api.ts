@@ -43,6 +43,8 @@ export type {
   RewardWeightsProfile,
   RiotPlatformRegion,
   SavedBuildRecord,
+  ScanBoardRequest,
+  ScanBoardResult,
   TargetClimbRank,
   TraitAsset,
 } from '../../worker/types';

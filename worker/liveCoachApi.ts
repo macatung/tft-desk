@@ -2,6 +2,8 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import { callServerLlm } from './aiProxy';
 import { resolveActiveAiConfig } from './quota';
 import type {
+  BuilderUnitPlacement,
+  CatalogPayload,
   CounterPositionPreset,
   LiveCoachMode,
   LiveQuickAskResult,
@@ -9,10 +11,13 @@ import type {
   LiveTokenResponse,
   MyBoardAdviseRequest,
   MyBoardAdviseResult,
+  MyBoardBenchUnit,
   OwnedMetaComp,
   OwnedMetaItem,
   PracticeSnapshotFocus,
   PracticeSnapshotResult,
+  ScanBoardRequest,
+  ScanBoardResult,
 } from './types';
 
 function buildCompactMetaContext(
@@ -849,5 +854,324 @@ ${metaContext}`;
     recommendedCompId: bestComp?.id ?? null,
     modelUsed: 'D1 My-Board Advisor',
     providerUsed: 'Nội bộ (0ms)',
+  };
+}
+
+const VALID_STAGES: LiveStageId[] = [
+  '2-1',
+  '2-5',
+  '3-2',
+  '3-5',
+  '4-1',
+  '4-2',
+  '4-5',
+  '5-1',
+  '5-5',
+  '6-1',
+];
+
+const BASE_COMPONENTS_VI = [
+  'Kiếm B.F.',
+  'Cung Gỗ',
+  'Gậy Quá Khổ',
+  'Nước Mắt Nữ Thần',
+  'Giáp Lưới',
+  'Áo Choàng Bạc',
+  'Đai Khổng Lồ',
+  'Găng Đấu Tập',
+];
+
+function normLookupKey(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function snapStageId(raw: string | undefined): LiveStageId | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if ((VALID_STAGES as string[]).includes(trimmed)) return trimmed as LiveStageId;
+  const m = trimmed.match(/(\d)\s*[-–]\s*(\d)/);
+  if (!m) return undefined;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  if (major <= 2) return minor <= 3 ? '2-1' : '2-5';
+  if (major === 3) return minor <= 3 ? '3-2' : '3-5';
+  if (major === 4) return minor <= 1 ? '4-1' : minor <= 3 ? '4-2' : '4-5';
+  if (major === 5) return minor <= 3 ? '5-1' : '5-5';
+  return '6-1';
+}
+
+function normalizeComponentName(raw: string): string | null {
+  const s = normLookupKey(raw);
+  if (!s) return null;
+  if (s.includes('bf') || s.includes('sword') || s.includes('kiem')) return 'Kiếm B.F.';
+  if (s.includes('bow') || s.includes('recurve') || s.includes('cung')) return 'Cung Gỗ';
+  if (s.includes('rod') || s.includes('gay')) return 'Gậy Quá Khổ';
+  if (s.includes('tear') || s.includes('nuocmat')) return 'Nước Mắt Nữ Thần';
+  if (s.includes('vest') || s.includes('chain') || s.includes('giap')) return 'Giáp Lưới';
+  if (s.includes('cloak') || s.includes('negatron') || s.includes('aochoang')) return 'Áo Choàng Bạc';
+  if (s.includes('belt') || s.includes('dai')) return 'Đai Khổng Lồ';
+  if (s.includes('glove') || s.includes('gang')) return 'Găng Đấu Tập';
+  return BASE_COMPONENTS_VI.find((c) => normLookupKey(c) === s) ?? null;
+}
+
+function extractFirstJsonObject(text: string): Record<string, unknown> | null {
+  const stripped = text.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+  const start = stripped.indexOf('{');
+  const end = stripped.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try {
+    return JSON.parse(stripped.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Structured Vision Board-to-JSON extraction (DeepSeek Vision primary, Gemini Vision fallback).
+ * Extracts live board units (4x7), bench, loose components, stage, level, gold, HP directly
+ * from a single gameplay/VOD screenshot so the user doesn't have to place 8 units manually!
+ */
+export async function scanBoardFromScreenshot(
+  env: Env,
+  _plan: 'free' | 'pro',
+  req: ScanBoardRequest,
+  catalog: CatalogPayload
+): Promise<ScanBoardResult> {
+  const b64 = (req.imageBase64 || '').replace(/^data:image\/[a-zA-Z+]+;base64,/, '').trim();
+  const mime = req.mimeType || 'image/jpeg';
+
+  if (!b64 || b64.length < 100) {
+    return {
+      detected: false,
+      board: [],
+      bench: [],
+      looseComponents: [],
+      confidenceNote: 'Không nhận được dữ liệu ảnh hợp lệ.',
+      modelUsed: 'Validator',
+      providerUsed: 'Nội bộ',
+    };
+  }
+
+  const sessionKey = (req.sessionApiKey || '').trim();
+  const sessionIsDeepSeek = sessionKey.startsWith('sk-');
+  const sessionIsGemini = Boolean(sessionKey && !sessionIsDeepSeek);
+  const deepseekKey = sessionIsDeepSeek ? sessionKey : (env.DEEPSEEK_API_KEY || '').trim();
+  const geminiKey = sessionIsGemini ? sessionKey : (env.GEMINI_API_KEY || '').trim();
+  const deepseekModel = (env.AI_MODEL_VISION || env.AI_MODEL_FREE || 'deepseek-flash').trim();
+
+  if (!deepseekKey && !geminiKey) {
+    return {
+      detected: false,
+      requiresVisionKey: true,
+      board: [],
+      bench: [],
+      looseComponents: [],
+      confidenceNote:
+        'Chức năng Tự điền Bàn 4×7 từ ảnh 3D cần khóa DeepSeek Vision (`sk-...`) hoặc Gemini Vision (`AIza...`). Hãy dán tạm khóa ở ô bên dưới hoặc cài DEEPSEEK_API_KEY trên Worker (quét 5 ô Shop và 3 Lõi Nâng Cấp vẫn chạy Local 0đ không cần khóa!).',
+      modelUsed: 'Chưa cấu hình Vision Key',
+      providerUsed: 'Nội bộ',
+    };
+  }
+
+  const validChampNames = catalog.champions.map((c) => c.name).join(', ');
+  const extractionPrompt = `Bạn là bộ trích xuất dữ liệu cấu trúc Đấu Trường Chân Lý (TFT Set 19).
+Hãy nhìn ảnh chụp màn hình trận đấu TFT này và trả về DUY NHẤT 1 đối tượng JSON hợp lệ (không giải thích ngoài JSON) theo đúng schema sau:
+{
+  "stage": "3-2",
+  "level": 6,
+  "gold": 32,
+  "hp": 78,
+  "board": [
+    { "unitName": "Galio", "row": 0, "col": 2, "stars": 2, "items": ["Giáp Máu Warmog"] }
+  ],
+  "bench": [
+    { "unitName": "Jhin", "stars": 1 }
+  ],
+  "looseComponents": ["Cung Gỗ", "Găng Đấu Tập"],
+  "confidenceNote": "Mô tả 1 câu ngắn độ rõ của ảnh và số tướng nhận ra"
+}
+
+QUY TẮC BẮT BUỘC:
+- "row": 0 = hàng tuyến đầu trên cùng của bàn người chơi, 3 = hàng tuyến sau dưới cùng (0..3). "col": 0 (trái) đến 6 (phải).
+- "unitName": chỉ chọn tên khớp danh sách tướng Set 19 sau: ${validChampNames}.
+- "looseComponents": chỉ chọn từ 8 mảnh: Kiếm B.F., Cung Gỗ, Gậy Quá Khổ, Nước Mắt Nữ Thần, Giáp Lưới, Áo Choàng Bạc, Đai Khổng Lồ, Găng Đấu Tập.
+- Nếu không nhìn rõ chỉ số nào thì bỏ qua hoặc để mảng rỗng, KHÔNG bịa thêm tướng không có trong ảnh.`;
+
+  let rawJsonText = '';
+  let modelUsed = deepseekModel;
+  let providerUsed = 'DeepSeek Vision';
+
+  if (deepseekKey && (!sessionIsGemini || sessionIsDeepSeek)) {
+    try {
+      const res = await fetch('https://api.deepseek.com/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${deepseekKey}`,
+        },
+        body: JSON.stringify({
+          model: deepseekModel,
+          temperature: 0.1,
+          max_tokens: 900,
+          messages: [
+            {
+              role: 'system',
+              content: 'You output strictly valid JSON extracting TFT board state from screenshots.',
+            },
+            {
+              role: 'user',
+              content: [
+                { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } },
+                { type: 'text', text: extractionPrompt },
+              ],
+            },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        rawJsonText = json.choices?.[0]?.message?.content?.trim() || '';
+        providerUsed = sessionIsDeepSeek ? 'DeepSeek Vision (Session Key)' : 'DeepSeek Vision';
+      }
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: 'scan_board_deepseek_error',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  if (!rawJsonText && geminiKey) {
+    try {
+      const ai = new GoogleGenAI({ apiKey: geminiKey });
+      const gemModel = 'gemini-2.5-flash';
+      const resp = await ai.models.generateContent({
+        model: gemModel,
+        contents: [
+          { inlineData: { mimeType: mime, data: b64 } },
+          { text: extractionPrompt },
+        ],
+      });
+      rawJsonText = resp.text?.trim() || '';
+      modelUsed = gemModel;
+      providerUsed = sessionIsGemini ? 'Gemini Vision (Session Key)' : 'Gemini Vision';
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          message: 'scan_board_gemini_error',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  const parsed = rawJsonText ? extractFirstJsonObject(rawJsonText) : null;
+  if (!parsed) {
+    return {
+      detected: false,
+      board: [],
+      bench: [],
+      looseComponents: [],
+      confidenceNote:
+        'AI Vision chưa trích xuất được JSON hợp lệ từ khung hình này (hãy chụp lúc đầu vòng khi tướng đứng yên và kiểm tra khóa API).',
+      modelUsed,
+      providerUsed,
+    };
+  }
+
+  // Normalize & validate extracted champions against official Riot Data Dragon catalog
+  const occupied = new Set<string>();
+  const board: BuilderUnitPlacement[] = [];
+  const rawBoard = Array.isArray(parsed.board) ? parsed.board : [];
+  for (const entry of rawBoard.slice(0, 10)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const rawName = String(obj.unitName || obj.name || '').trim();
+    if (!rawName) continue;
+    const asset =
+      catalog.championIndex[rawName.toLowerCase()] ||
+      catalog.championIndex[normLookupKey(rawName)];
+    if (!asset) continue;
+
+    let row = Math.max(0, Math.min(3, Math.round(Number(obj.row ?? 0))));
+    let col = Math.max(0, Math.min(6, Math.round(Number(obj.col ?? 3))));
+    while (occupied.has(`${row}-${col}`)) {
+      col = (col + 1) % 7;
+      if (col === 0) row = (row + 1) % 4;
+    }
+    occupied.add(`${row}-${col}`);
+
+    const stars = Math.max(1, Math.min(3, Math.round(Number(obj.stars ?? 1))));
+    const itemsList = Array.isArray(obj.items)
+      ? obj.items.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 3)
+      : [];
+
+    board.push({
+      unitName: asset.name,
+      apiName: asset.id,
+      cost: asset.cost,
+      row,
+      col,
+      stars,
+      items: itemsList,
+    });
+  }
+
+  const bench: MyBoardBenchUnit[] = [];
+  const rawBench = Array.isArray(parsed.bench) ? parsed.bench : [];
+  for (const entry of rawBench.slice(0, 9)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const rawName = String(obj.unitName || obj.name || '').trim();
+    if (!rawName) continue;
+    const asset =
+      catalog.championIndex[rawName.toLowerCase()] ||
+      catalog.championIndex[normLookupKey(rawName)];
+    if (!asset) continue;
+    bench.push({
+      id: crypto.randomUUID(),
+      unitName: asset.name,
+      apiName: asset.id,
+      cost: asset.cost,
+      stars: Math.max(1, Math.min(3, Math.round(Number(obj.stars ?? 1)))),
+    });
+  }
+
+  const looseComponents: string[] = [];
+  const rawLoose = Array.isArray(parsed.looseComponents) ? parsed.looseComponents : [];
+  for (const rawC of rawLoose.slice(0, 10)) {
+    const mapped = normalizeComponentName(String(rawC || ''));
+    if (mapped) looseComponents.push(mapped);
+  }
+
+  const parsedLevel = Number(parsed.level);
+  const parsedGold = Number(parsed.gold);
+  const parsedHp = Number(parsed.hp);
+
+  return {
+    detected: board.length > 0 || bench.length > 0 || looseComponents.length > 0,
+    stage: snapStageId(typeof parsed.stage === 'string' ? parsed.stage : undefined),
+    level: Number.isFinite(parsedLevel) && parsedLevel >= 3 && parsedLevel <= 10 ? Math.round(parsedLevel) : undefined,
+    gold: Number.isFinite(parsedGold) && parsedGold >= 0 && parsedGold <= 200 ? Math.round(parsedGold) : undefined,
+    hp: Number.isFinite(parsedHp) && parsedHp >= 1 && parsedHp <= 100 ? Math.round(parsedHp) : undefined,
+    board,
+    bench,
+    looseComponents,
+    confidenceNote:
+      typeof parsed.confidenceNote === 'string' && parsed.confidenceNote.trim()
+        ? parsed.confidenceNote.trim()
+        : `Đã nhận diện ${board.length} tướng trên sân, ${bench.length} hàng chờ và ${looseComponents.length} mảnh đồ rời.`,
+    modelUsed,
+    providerUsed,
   };
 }
