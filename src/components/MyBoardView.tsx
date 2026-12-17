@@ -53,6 +53,7 @@ import type {
 import { AdBannerSlot } from './AdBannerSlot';
 import { ChampionAvatar, costBorderClass } from './ChampionAvatar';
 import { ItemIcon } from './ItemIcon';
+import { LocalShopScannerPanel } from './LocalShopScannerPanel';
 import { RealtimeMatchBar, type HeroActionSpec } from './RealtimeMatchBar';
 import { SafeMarkdown } from './SafeMarkdown';
 
@@ -1461,6 +1462,18 @@ export function MyBoardView({
                       </div>
                     );
                   })}
+                </div>
+
+                {/* Browser-Native Zero-Cost Local Vision Shop Scanner (Practice / VOD) */}
+                <div style={{ marginTop: '7px' }}>
+                  <LocalShopScannerPanel
+                    catalog={catalog}
+                    onDetectedShopUnits={(names) => {
+                      setShopUnits(names.slice(0, 5));
+                      setRightTab('actions');
+                    }}
+                    onNotify={onNotify}
+                  />
                 </div>
 
                 <div className="toolbar-group" style={{ justifyContent: 'space-between', margin: '7px 0 6px' }}>

@@ -4627,6 +4627,103 @@ dialog::backdrop {
   opacity: 0.65;
 }
 
+/* ============================================================
+   Local Browser Vision Shop Scanner (Zero-Cost Canvas CV)
+   ============================================================ */
+
+.scanner-disclosure {
+  border-color: rgba(201, 162, 77, 0.35);
+}
+
+.scanner-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.scanner-auto-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.scanner-preview-wrap {
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: #070a12;
+}
+
+.scanner-preview-wrap.is-hidden {
+  display: none;
+}
+
+.scanner-preview-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.scanner-det-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.scanner-det-pill {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+}
+
+.scanner-det-pill.hit {
+  border-color: rgba(46, 204, 113, 0.45);
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.scanner-calib-details {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.scanner-calib-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.scanner-calib-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin-top: 6px;
+}
+
+.scanner-slider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.scanner-slider-field input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
 @media (max-width: 980px) {
   .cockpit-grid,
   .myboard-grid,
